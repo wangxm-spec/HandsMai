@@ -1,0 +1,16 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "bundle": {
+    "targets": ["dmg"],
+    "macOS": {
+      "minimumSystemVersion": "11.0",
+      "hardenedRuntime": false,
+      "infoPlist": "Info.plist",
+      "frameworks": [
+        "engine-macos/libsherpa-onnx-c-api.dylib",
+        "engine-macos/libsherpa-onnx-cxx-api.dylib",
+        "engine-macos/libonnxruntime.dylib"
+      ]
+    }
+  }
+}

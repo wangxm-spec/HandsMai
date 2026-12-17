@@ -1,0 +1,7 @@
+# pnpm 构建脚本白名单（口径同 Echo）
+#
+# esbuild: 走预编译二进制，不需要执行安装脚本
+# vue-demi: pinia 的依赖，安装时需要跑一次 postinstall 来切换 Vue 版本适配层
+allowBuilds:
+  esbuild: false
+  vue-demi: true

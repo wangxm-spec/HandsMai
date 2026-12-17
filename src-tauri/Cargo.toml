@@ -1,0 +1,77 @@
+[package]
+name = "HandsMai"
+version = "0.1.0"
+description = "HandsMai —— 手势与语音控制电脑"
+authors = ["王小明"]
+edition = "2021"
+# tauri 2.13 把最低 Rust 抬到 1.92；与 Echo 保持同一口径。
+rust-version = "1.92"
+
+[lib]
+# `_lib` 后缀与 bin 名区分（Windows 同名会冲突，见 rust-lang/cargo#8519）
+name = "handsmai_lib"
+crate-type = ["rlib"]
+
+[features]
+# 发布版默认不带 WebView 开发者工具；需要时 `cargo build --features devtools`
+# （配置窗口里的「打开开发者工具」在 debug 构建下始终可用）
+devtools = ["tauri/devtools"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+# —— Tauri 本体 ——
+# tray-icon：托盘常驻（关主窗不退出，托盘菜单管主窗 / 配置 / 退出）
+tauri = { version = "2", features = ["tray-icon", "macos-private-api"] }
+tauri-plugin-opener = "2"
+tauri-plugin-dialog = "2"
+# single-instance：只允许开一个实例（必须是第一个注册的插件）
+tauri-plugin-single-instance = "2"
+# mediapipe：Rust 侧的模型缓存 / 推理插件。HandsMai 的模型走自己的绿色目录
+# （resource/models），所以推理在 WebView 里用同一套 @mediapipe/tasks-vision 运行时做，
+# 插件仍注册上：一是满足「Tauri + tauri-plugin-mediapipe」这条技术路线，
+# 二是它的清理 / 校验约定可以和本地模型管理对照。
+tauri-plugin-mediapipe = "1.0.0-rc.1"
+
+# —— 序列化 / 异步 ——
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "sync", "fs", "io-util"] }
+reqwest = { version = "0.12", default-features = false, features = ["stream", "native-tls"] }
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
+
+# —— 基础工具 ——
+chrono = { version = "0.4", features = ["serde"] }
+uuid = { version = "1", features = ["v4", "serde"] }
+walkdir = "2"
+base64 = "0.22"
+png = "0.17"
+arboard = "3"
+# enigo：模拟键鼠（手势移动 / 点击 / 语音自动输入 / 宏回放）
+enigo = "0.6"
+# cpal：麦克风采集（配合 sherpa-onnx 离线识别）
+cpal = "0.15"
+# sherpa-onnx：离线语音识别（SenseVoice / Paraformer），与 Echo 同一套引擎。
+# `shared` = 动态链接预编译库，DLL 由 crate 的构建脚本放进 target/debug。
+sherpa-onnx = { version = "2.0.1", default-features = false, features = ["shared"] }
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.62", features = [
+  "Win32_Foundation",
+  "Win32_Graphics_Gdi",
+  "Win32_UI_WindowsAndMessaging",
+  "Win32_UI_Input_KeyboardAndMouse",
+  "Win32_System_Threading",
+  "Win32_System_LibraryLoader",
+  "Win32_System_SystemInformation"
+] }
+winreg = "0.55"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+# 抓屏 / 全局键鼠事件（CoreGraphics）、Accessibility 焦点判断、CoreFoundation 字符串与 RunLoop
+core-foundation = "0.10"
+core-graphics = "0.25"
+accessibility-sys = "0.2"
+libc = "0.2"
+
