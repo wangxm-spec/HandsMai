@@ -422,6 +422,182 @@ pub fn text_focus() -> TextFocus {
     }
 }
 
+#[cfg(windows)]
+#[repr(C)]
+struct UnicodeString {
+    length: u16,
+    maximum_length: u16,
+    buffer: *const u16,
+}
+
+#[cfg(windows)]
+type NtQueryInfoFn =
+    unsafe extern "system" fn(
+        windows::Win32::Foundation::HANDLE,
+        u32,
+        *mut core::ffi::c_void,
+        u32,
+        *mut u32,
+    ) -> i32;
+
+/// 取 `NtQueryInformationProcess` 函数指针（windows crate 没导出，从 ntdll 动态拿）
+#[cfg(windows)]
+fn nt_query_information() -> Option<NtQueryInfoFn> {
+    use windows::core::s;
+    use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
+    unsafe {
+        let ntdll = GetModuleHandleW(windows::core::w!("ntdll.dll")).ok()?;
+        let addr = GetProcAddress(ntdll, s!("NtQueryInformationProcess"))?;
+        Some(std::mem::transmute(addr))
+    }
+}
+
+/// 读指定进程的完整命令行（`NtQueryInformationProcess(ProcessCommandLineInformation)`）
+#[cfg(windows)]
+unsafe fn process_command_line(nt_query: NtQueryInfoFn, pid: u32) -> Option<String> {
+    use windows::Win32::Foundation::CloseHandle;
+    use windows::Win32::System::Threading::{OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
+
+    const PROCESS_COMMAND_LINE_INFORMATION: u32 = 60;
+    let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
+    let mut buffer = vec![0u8; 4096];
+    let mut needed = 0u32;
+    let mut status = nt_query(
+        handle,
+        PROCESS_COMMAND_LINE_INFORMATION,
+        buffer.as_mut_ptr() as *mut core::ffi::c_void,
+        buffer.len() as u32,
+        &mut needed,
+    );
+    if status < 0 && needed as usize > buffer.len() {
+        buffer.resize(needed as usize, 0);
+        status = nt_query(
+            handle,
+            PROCESS_COMMAND_LINE_INFORMATION,
+            buffer.as_mut_ptr() as *mut core::ffi::c_void,
+            buffer.len() as u32,
+            &mut needed,
+        );
+    }
+    let _ = CloseHandle(handle);
+    if status < 0 {
+        return None;
+    }
+    let info = &*(buffer.as_ptr() as *const UnicodeString);
+    let base = buffer.as_ptr() as usize;
+    let ptr = info.buffer as usize;
+    let header = std::mem::size_of::<UnicodeString>();
+    let (data_ptr, byte_len) = if !info.buffer.is_null()
+        && ptr >= base
+        && ptr + info.length as usize <= base + buffer.len()
+    {
+        (info.buffer, info.length as usize)
+    } else {
+        // 兜底：命令行字符串紧跟在 UNICODE_STRING 结构体后面
+        let avail = buffer.len().saturating_sub(header);
+        (
+            buffer.as_ptr().add(header) as *const u16,
+            (info.length as usize).min(avail),
+        )
+    };
+    let chars = std::slice::from_raw_parts(data_ptr, byte_len / 2);
+    Some(String::from_utf16_lossy(chars))
+}
+
+/// 是否正在被远程控制（只有真正建立远程会话才算）
+///
+/// 离开自动黑屏只是本地遮罩：远程控制真正连上时让位，避免挡住远程操作；常驻后台的服务 / 托盘进程不算。
+/// - **mstsc（RDP）**：当前会话是远程会话（`SM_REMOTESESSION`）；
+/// - **ToDesk**：`ToDesk.exe` 命令行带 `--isVideoSession=true`（会话进程），
+///   或主客户端派生出的无 `--runservice / --localPort / --isVideoSession / --hide` 参数的 `ToDesk.exe` 会话子进程；
+/// - **向日葵**：`AweSun.exe` 命令行带 `--mod=desktopagent`（远程桌面会话）或 `--mod=dragserver`（文件拖拽会话）。
+pub fn remote_active() -> bool {
+    #[cfg(windows)]
+    {
+        use windows::Win32::Foundation::CloseHandle;
+        use windows::Win32::System::Diagnostics::ToolHelp::{
+            CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W,
+            TH32CS_SNAPPROCESS,
+        };
+        use windows::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_REMOTESESSION};
+
+        unsafe {
+            // mstsc（RDP）连入：当前会话本身就是远程会话
+            if GetSystemMetrics(SM_REMOTESESSION) != 0 {
+                return true;
+            }
+            let Some(nt_query) = nt_query_information() else {
+                return false;
+            };
+            let Ok(snapshot) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else {
+                return false;
+            };
+            let mut entry = PROCESSENTRY32W {
+                dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32,
+                ..Default::default()
+            };
+            let mut procs: Vec<(u32, u32, String)> = Vec::new();
+            if Process32FirstW(snapshot, &mut entry).is_ok() {
+                loop {
+                    let end = entry
+                        .szExeFile
+                        .iter()
+                        .position(|&c| c == 0)
+                        .unwrap_or(entry.szExeFile.len());
+                    let name =
+                        String::from_utf16_lossy(&entry.szExeFile[..end]).to_ascii_lowercase();
+                    procs.push((entry.th32ProcessID, entry.th32ParentProcessID, name));
+                    if Process32NextW(snapshot, &mut entry).is_err() {
+                        break;
+                    }
+                }
+            }
+            let _ = CloseHandle(snapshot);
+
+            let todesk_pids: Vec<u32> = procs
+                .iter()
+                .filter(|(_, _, name)| name == "todesk.exe")
+                .map(|(pid, _, _)| *pid)
+                .collect();
+            for (pid, ppid, name) in &procs {
+                match name.as_str() {
+                    "todesk.exe" => {
+                        let Some(cmd) = process_command_line(nt_query, *pid) else {
+                            continue;
+                        };
+                        let cmd = cmd.to_ascii_lowercase();
+                        if cmd.contains("--isvideosession=true") {
+                            return true;
+                        }
+                        // 新版 ToDesk 远程会话会在主客户端下派生一个不带常驻参数的同名会话子进程
+                        let excluded = ["--runservice", "--localport", "--isvideosession", "--hide"]
+                            .iter()
+                            .any(|arg| cmd.contains(arg));
+                        if !excluded && todesk_pids.contains(ppid) {
+                            return true;
+                        }
+                    }
+                    "awesun.exe" | "sunloginclient.exe" => {
+                        let Some(cmd) = process_command_line(nt_query, *pid) else {
+                            continue;
+                        };
+                        let cmd = cmd.to_ascii_lowercase();
+                        if cmd.contains("--mod=desktopagent") || cmd.contains("--mod=dragserver") {
+                            return true;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            false
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        false
+    }
+}
+
 /// macOS：用辅助功能（Accessibility）拿当前焦点控件，判断是否是文本输入区域
 ///
 /// 需要用户在「系统设置 → 隐私与安全性 → 辅助功能」里允许 HandsMai；

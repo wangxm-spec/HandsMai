@@ -195,6 +195,7 @@ const KIND_LABEL: Record<string, string> = {
   frame: "取景",
   custom: "自定义",
   face: "人脸",
+  privacy: "隐私黑屏",
   error: "错误",
   warn: "提示",
 };

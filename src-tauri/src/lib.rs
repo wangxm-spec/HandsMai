@@ -91,6 +91,7 @@ macro_rules! handsmai_commands {
             ipc::commands::app_cmd::app_open_devtools,
             ipc::commands::app_cmd::app_frontend_log,
             ipc::commands::app_cmd::app_text_focus,
+            ipc::commands::app_cmd::app_remote_active,
             ipc::commands::app_cmd::system_hardware_info,
             ipc::commands::app_cmd::action_run,
             // —— 模型 ——

@@ -1,10 +1,10 @@
 <script setup lang="ts">
 /**
- * **黑屏彩蛋层**（路由 `#/blackout`，窗体 label `blackout`）。
+ * **黑屏遮罩层**（路由 `#/blackout`，窗体 label `blackout`）。
  *
- * 竖中指彩蛋触发时：整层铺满虚拟屏幕的纯黑不透明窗，中间居中显示一句话。
- * 文字由 Rust 经 `hm://blackout-text` 事件推送（`easter_egg_show` 命令）。
- * 手势不再做时 Rust 直接 `hide` 整个窗，页面本身不负责关。
+ * 铺满虚拟屏幕的纯黑不透明窗，两个用途共用：
+ * - 竖中指彩蛋：中间居中显示一句话（文字由 Rust 经 `hm://blackout-text` 推送）；
+ * - 离开自动黑屏：`easter_egg_show("")` 传空文字 = 纯黑遮罩，检测到人脸或手 / 远程控制时 Rust `hide`。
  */
 import { onBeforeUnmount, onMounted, ref } from "vue";
 import { listen } from "@tauri-apps/api/event";
@@ -16,12 +16,13 @@ let unlisten: (() => void) | null = null;
 
 onMounted(async () => {
   unlisten = await listen<string>("hm://blackout-text", (event) => {
-    if (event.payload) text.value = event.payload;
+    // 空字符串 = 离开自动黑屏的纯黑遮罩，要把上一次彩蛋文字清掉
+    text.value = event.payload ?? "";
   }).catch(() => null);
   // 兜底：建窗时事件可能早于页面 load 到达，主动拉一次当前文字
   try {
     const current = await easterApi.easterEggState();
-    if (current) text.value = current;
+    if (current !== null) text.value = current;
   } catch {
     /* 拿不到就走事件刷新 */
   }

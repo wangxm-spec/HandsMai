@@ -73,6 +73,11 @@ export function textFocus(): Promise<TextFocus> {
   return call<TextFocus>("app_text_focus");
 }
 
+/** 是否处于远程控制 / 远程会话（RDP 或 ToDesk / 向日葵等远程工具在运行） */
+export function remoteActive(): Promise<boolean> {
+  return call<boolean>("app_remote_active");
+}
+
 /** 执行一个动作对象（自定义手势 / 语音指令共用） */
 export function runAction(action: Action): Promise<string> {
   return call<string>("action_run", { action });

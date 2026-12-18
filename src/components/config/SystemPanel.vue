@@ -58,6 +58,19 @@ async function toggleHud(): Promise<void> {
   }
 }
 
+async function togglePrivacyBlank(): Promise<void> {
+  if (!store.settings) return;
+  try {
+    const next = !(store.settings.system.privacyBlank !== false);
+    await store.mutate((draft) => {
+      draft.system.privacyBlank = next;
+    });
+    flash(next ? "已开启离开自动黑屏" : "已关闭离开自动黑屏");
+  } catch (error) {
+    flash(humanizeError(error));
+  }
+}
+
 async function setTheme(theme: "light" | "dark"): Promise<void> {
   if (!store.settings) return;
   try {
@@ -151,6 +164,25 @@ async function quitApp(): Promise<void> {
             :aria-checked="store.settings.system.hud !== false"
             :class="{ 'is-on': store.settings.system.hud !== false }"
             @click="toggleHud"
+          />
+        </div>
+      </div>
+
+      <div class="set-row">
+        <div class="set-row__label">
+          <div class="set-row__name">离开自动黑屏</div>
+          <div class="set-row__desc">
+            人脸和手都检测不到满 3 秒 → 显示纯黑遮罩（需启用人脸关键点模型）；检测到人脸或手立即恢复。真正建立远程控制（RDP / ToDesk 会话进程 / 向日葵桌面会话）时自动关闭黑屏，常驻后台不算
+          </div>
+        </div>
+        <div class="set-row__control">
+          <button
+            class="hm-switch"
+            type="button"
+            role="switch"
+            :aria-checked="store.settings.system.privacyBlank !== false"
+            :class="{ 'is-on': store.settings.system.privacyBlank !== false }"
+            @click="togglePrivacyBlank"
           />
         </div>
       </div>

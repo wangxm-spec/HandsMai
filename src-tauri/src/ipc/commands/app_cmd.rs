@@ -193,6 +193,12 @@ pub async fn app_text_focus() -> AppResult<TextFocus> {
     blocking(move || Ok(system::text_focus())).await
 }
 
+/// 是否处于远程控制 / 远程会话（RDP 或 ToDesk / 向日葵等远程工具在运行；离开自动黑屏让位用）
+#[tauri::command]
+pub async fn app_remote_active() -> AppResult<bool> {
+    blocking(move || Ok(system::remote_active())).await
+}
+
 /// 本机 CPU / 内存概况（硬件配置页「推荐设置」用）
 #[tauri::command]
 pub async fn system_hardware_info() -> AppResult<HardwareInfo> {

@@ -26,7 +26,7 @@ import { emit, listen } from "@tauri-apps/api/event";
 import * as inputApi from "@/api/input";
 import * as shotApi from "@/api/shot";
 import * as voiceApi from "@/api/voice";
-import { runAction, saveDebugSnapshot } from "@/api/app";
+import { remoteActive, runAction, saveDebugSnapshot } from "@/api/app";
 import * as easterApi from "@/api/easter";
 import type { CustomGesture, ModelView, ScreenRect, Settings } from "@/api/types";
 import { useAppStore } from "@/stores/app";
@@ -180,6 +180,8 @@ let eventSeq = 0;
 
 /** 语音待确认卡片停留多久没选就自动收起（不发送） */
 const VOICE_PENDING_TIMEOUT_MS = 15000;
+/** 离开自动黑屏：人脸和手都检测不到连续这么久（ms）后显示纯黑隐私遮罩 */
+const PRIVACY_BLANK_DELAY_MS = 3000;
 
 /** 手部骨架连线（MediaPipe 官方 21 点拓扑） */
 const HAND_CONNECTIONS: [number, number][] = [
@@ -266,6 +268,15 @@ class EngineRuntime {
   private lastHudEnabled = true;
   /** 截图浮层是否开着（开着时语音 HUD 让位，别盖住浮层工具栏） */
   private overlayOpen = false;
+  /** 离开自动黑屏：是否已显示黑屏遮罩 / 连续无人的起始时间 / 缺人脸模型的提示只打一次 */
+  private privacyBlack = false;
+  private privacyAbsentSince = 0;
+  private privacyWarned = false;
+  /** 远程控制检测（每秒查一次，异步结果）：远程在时不让黑屏盖住画面 */
+  private remoteCheckedAt = 0;
+  private remoteKnown = false;
+  private remoteActive = false;
+  private remoteCheckBusy = false;
 
   /* ───────────── 生命周期 ───────────── */
 
@@ -378,7 +389,8 @@ class EngineRuntime {
       voiceTranscript.pending ||
       this.voiceAwaiting ||
       Boolean(voiceTranscript.text);
-    const active = enabled && !this.overlayOpen && (voiceActive || voiceArmed);
+    const active =
+      enabled && !this.overlayOpen && !this.privacyBlack && (voiceActive || voiceArmed);
     if (!active) {
       this.emitHudInactive(false);
       return;
@@ -421,6 +433,87 @@ class EngineRuntime {
       voice: { listening: false, pending: false, awaiting: false, text: "" },
     };
     void emit(HUD_EVENT, payload).catch(() => undefined);
+  }
+
+  /**
+   * 离开自动黑屏：摄像头画面里既没人脸也没手连续 3 秒 → 显示纯黑遮罩（复用黑屏窗，空文字 = 纯黑），
+   * 检测到人脸或手立即隐藏。需要人脸模型（否则判断不了「人脸不存在」）；只在主窗驱动。
+   * 每秒查一次是否处于远程会话 / 远程工具在运行，远程在时关闭并暂停黑屏，不挡远程操作。
+   */
+  private updatePrivacyAway(now: number, present: boolean, settings: Settings): void {
+    if (!this.isMainWindow()) return;
+    // 远程检测：刚启动先查一次，之后每 1 秒查一次
+    if (this.remoteCheckedAt === 0 || now - this.remoteCheckedAt >= 1000) {
+      this.remoteCheckedAt = now;
+      if (!this.remoteCheckBusy) {
+        this.remoteCheckBusy = true;
+        void remoteActive()
+          .then((active) => {
+            this.remoteKnown = true;
+            this.remoteActive = Boolean(active);
+            if (this.remoteActive) {
+              this.privacyAbsentSince = 0;
+              if (this.privacyBlack) this.setPrivacyBlack(false);
+            }
+          })
+          .catch(() => undefined)
+          .finally(() => {
+            this.remoteCheckBusy = false;
+          });
+      }
+    }
+    const enabled = settings.system.privacyBlank !== false;
+    if (!enabled || !this.face) {
+      if (enabled && !this.face && !this.privacyWarned) {
+        this.privacyWarned = true;
+        this.pushEvent("warn", "离开自动黑屏需要启用「人脸关键点」模型，当前未生效");
+      }
+      this.resetPrivacyAway();
+      return;
+    }
+    // 远程控制中（RDP / ToDesk / 向日葵等）：不黑屏，计时归零
+    if (this.remoteKnown && this.remoteActive) {
+      this.privacyAbsentSince = 0;
+      if (this.privacyBlack) this.setPrivacyBlack(false);
+      return;
+    }
+    if (present) {
+      this.privacyAbsentSince = 0;
+      if (this.privacyBlack) this.setPrivacyBlack(false);
+      return;
+    }
+    if (this.privacyBlack) return;
+    if (this.privacyAbsentSince === 0) {
+      this.privacyAbsentSince = now;
+      return;
+    }
+    if (now - this.privacyAbsentSince < PRIVACY_BLANK_DELAY_MS) return;
+    this.setPrivacyBlack(true);
+  }
+
+  private resetPrivacyAway(): void {
+    this.privacyAbsentSince = 0;
+    if (this.privacyBlack) this.setPrivacyBlack(false);
+  }
+
+  private setPrivacyBlack(active: boolean): void {
+    if (this.privacyBlack === active) return;
+    this.privacyBlack = active;
+    if (active) {
+      this.emitHudInactive(true);
+      this.pushEvent("privacy", "连续 3 秒没有检测到人脸或手，开启黑屏遮罩");
+      // 复用黑屏窗（text 为空 = 纯黑）；远程在时不黑屏，所以远程画面不受影响
+      void easterApi.easterEggShow("").catch((err) => {
+        this.privacyBlack = false;
+        this.privacyAbsentSince = 0;
+        this.pushEvent("error", `开启黑屏遮罩失败：${humanizeError(err)}`);
+      });
+    } else {
+      this.pushEvent("privacy", "检测到人脸 / 手或远程控制，关闭黑屏遮罩");
+      void easterApi.easterEggHide().catch((err) => {
+        this.pushEvent("error", `关闭黑屏遮罩失败：${humanizeError(err)}`);
+      });
+    }
   }
 
   private pushEvent(kind: string, text: string): void {
@@ -718,6 +811,11 @@ class EngineRuntime {
       this.sentCursor = { x: Number.NaN, y: Number.NaN };
       this.faceTick = 0;
       this.lastAnchor = null;
+      this.privacyAbsentSince = 0;
+      this.privacyWarned = false;
+      this.remoteCheckedAt = 0;
+      this.remoteKnown = false;
+      this.remoteActive = false;
       this.running = true;
       engineStatus.phase = "running";
       this.pushEvent("engine", `识别已启动：${handModel.title}${faceModel ? " + 人脸关键点" : ""}`);
@@ -726,6 +824,7 @@ class EngineRuntime {
       engineStatus.phase = "error";
       engineStatus.error = humanizeError(error);
       this.pushEvent("error", engineStatus.error);
+      this.resetPrivacyAway();
       this.cleanupMedia();
     } finally {
       this.starting = false;
@@ -770,6 +869,11 @@ class EngineRuntime {
     this.sentCursor = { x: Number.NaN, y: Number.NaN };
     this.faceTick = 0;
     this.lastAnchor = null;
+    this.resetPrivacyAway();
+    this.privacyWarned = false;
+    this.remoteCheckedAt = 0;
+    this.remoteKnown = false;
+    this.remoteActive = false;
     // 语音：取消可能还在跑的流式识别，清空展示
     this.clearVoicePendingTimer();
     if (this.voiceBusy) {
@@ -889,6 +993,7 @@ class EngineRuntime {
     if (!settings) return;
 
     if (store.suspended) {
+      this.resetPrivacyAway();
       if (engineStatus.gestureMode !== "idle" || engineStatus.gestureLabel) {
         this.controller?.reset();
         engineStatus.gestureLabel = "已暂停识别（主界面开关）";
@@ -897,10 +1002,14 @@ class EngineRuntime {
       return;
     }
     if (now < this.pauseActionsUntil) {
+      this.resetPrivacyAway();
       engineStatus.gestureLabel = "截图浮层处理中…";
       this.emitHudInactive(false);
       return;
     }
+
+    // 离开自动黑屏：人脸或手只要有一个存在就算有人在；两者都没有满 3 秒才黑屏
+    this.updatePrivacyAway(now, features.length > 0 || Boolean(anchor), settings);
 
     // 默认手势状态机
     this.controller?.update({

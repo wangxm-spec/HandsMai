@@ -16,6 +16,8 @@ export interface SystemSettings {
   launchMain: boolean;
   /** 语音 HUD 悬浮窗（桌面右下角透明置顶：语音识别圆环 + 波形 / 文字 / 👍👎 面板，只在语音输入时出现） */
   hud: boolean;
+  /** 离开自动黑屏：人脸和手都不存在满 3 秒显示纯黑隐私遮罩（鼠标穿透、抓屏隐藏），检测到即恢复 */
+  privacyBlank: boolean;
   theme: "light" | "dark";
 }
 

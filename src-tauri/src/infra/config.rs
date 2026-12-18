@@ -27,6 +27,7 @@ pub fn default_settings() -> Value {
             "alwaysOnTop": false,
             "launchMain": true,
             "hud": true,
+            "privacyBlank": true,
             "theme": "light"
         },
         "models": {
