@@ -1,6 +1,6 @@
 [package]
 name = "HandsMai"
-version = "0.1.0"
+version = "0.1.1"
 description = "HandsMai —— 手势与语音控制电脑"
 authors = ["王小明"]
 edition = "2021"
@@ -74,4 +74,3 @@ core-foundation = "0.10"
 core-graphics = "0.25"
 accessibility-sys = "0.2"
 libc = "0.2"
-
