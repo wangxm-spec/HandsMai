@@ -7,7 +7,7 @@
  * | --- | --- | --- | --- |
  * | 光标档 | 1 指（掌心朝镜头） | 按 / 松开 | 食指映射光标；按下 = 左键 down（冻结光标），松开 = 左键 up（快按单击 / 连按双击），按住移动超过阈值 = 拖拽 |
  * | 双指档 | 2 指（掌心朝镜头，食指+中指） | 按 / 滑动 | 两指整体移动 = 滚轮；拇指按 = 右键（按住移动 = 右键拖拽） |
- * | 手掌缩放 | 握拳 ↔ 张掌（掌心朝镜头） | — | 攥拳 → 张掌 = 放大 10%；张掌 → 攥拳 = 缩小 10%（Ctrl + 滚轮一格）；冷却时间内反向回程不触发，同方向连续做不受限 |
+ * | 手掌缩放 | 握拳 ↔ 张掌（掌心朝镜头） | — | 攥拳 → 张掌 = 放大 10%；张掌 → 攥拳 = 缩小 10%（Ctrl + 滚轮一格）；每次触发后进入 2 秒等待区，期间手型变化只更新基线不触发 |
  * | 取景 · 拍摄像头 | 反手双手食指（手背朝镜头，拇指没伸出成 L） | 按 | 两食指尖为对角，框内实时预览摄像头画面；稳住 `frameHoldMs` 锁框，拇指按下 = 快门保存画面 |
  * | 红框提示（指给别人看） | 一正一反两只 L 形手（拇指 + 食指 90°，其余三指蜷起） | — | 四指尖外接矩形 = 红色提示框；稳住 `frameHoldMs` 锁框，**不截图**；松手 / 换手型后红框再保留 `HIGHLIGHT_LINGER_MS` 才收起 |
  * | 语音 | 反手 + 小指靠嘴 | 朝上 / 朝下 | 保持 `voiceHoldMs` 开始聆听；手放下 = 结束并识别（不是取消）；👍 发送、👎 取消（录音 / 识别 / 待确认全程可用） |
@@ -21,11 +21,21 @@
  *   冷却内重新识别到直接接着用（不闪、不重新起框 / 不重新进档）；超过冷却才退出档位 / 收起框 / 松开按键。
  * - **拇指按键必须先抬起过**：每只手第一次出现时如果拇指已经内扣，不算按下；必须先在「松开」态出现过一次
  *   才允许触发按下（防天生缩拇指的人一进光标档就点击）。
- * - **按下时食指不动**：左键 / 右键 / 快门都只量拇指（拇指尖到掌心距离 + 落进掌心的深度），
+ * - **拇指按压口径**：`thumbPalm < thumbPress` + 拇指尖跨过食指根进入掌心（`thumbAcross > -0.2`）+
+ *   `thumbInPalm > -0.1` + 指节弯折（`thumbIpAngle < 150°`）或压得很深（`thumbInPalm > 0.12`）。
+ *   实测「食指指向」时拇指自然就扣在掌边（`thumbInPalm≈0.01`），不能再用 `thumbInPalm > 0.2` 当门槛；
+ *   双指放松时拇指平搭在蜷起手指上（指节≈160°）也不算按下。
+ * - **按下时食指不动**：左键 / 右键 / 快门都只量拇指（拇指尖到掌心距离 + 入掌深度 + 横跨位置 + 指节弯曲角），
  *   食指 / 双手食指尖的几何完全不受影响；按下瞬间冻结光标 / 锁死取景框。
- * - **手掌缩放先稳手型再触发**：握拳 / 张掌要连续稳定 `PALM_SETTLE_MS` 才算换手型；第一只手型只作基线不触发；
- *   换手型后冷却 `zoomCooldownMs` 内只吞掉反向回程（同方向连做不受冷却限制），
- *   所以「攥拳→张掌→攥拳→张掌…」能连续放大，回程那一下不会误缩小；手型变成别的样子超过 `PALM_FORGET_MS` 重新取基线。
+ * - **换挡并行起档**：光标档 ↔ 双指档切换时新档位立刻开始计时，到时间直接换挡，不再先等完 `lostCooldownMs`；
+ *   冻结期间仍处理拇指松开（不卡键），但不接受新的按下（手型已走样，防握拳误点）。
+ * - **多手同框**：光标 / 双指档绑定进入档位的那只手（稳定 key），语音 / 👍👎 / 取景对任意一只手生效。
+ * - **语音确认窗口**：聆听中、手放下到识别结果回来之间（`voiceAwaiting`）、待确认都响应 👍 / 👎；
+ *   保持允许 `DECISION_GRACE_MS` 的短暂漏检；一段语音结束后小指必须先离开嘴边才能开始下一段。
+ * - **手掌缩放先稳手型再触发**：握拳 / 张掌要连续稳定 `PALM_SETTLE_MS` 才算换手型（中途漏检 ≤ 90ms 不重置计时）；
+ *   第一只手型只作基线不触发；每次触发后进入 `zoomCooldownMs` 等待区（默认 / 最少 `ZOOM_PREPARE_MS` = 2 秒），
+ *   期间手型怎么变都只更新基线不触发，给用户留时间准备下一个动作，等待区结束后下一次换手型才生效；
+ *   手型变成别的样子超过 `PALM_FORGET_MS` 重新取基线；竖大拇指 👍/👎 不算握拳。
  * - **取景锁定后不再要求手型一直成立**：按快门要把拇指收进掌心（会把 L 拆掉），所以锁定后只看两件事：
  *   拇指按下（快门，仅反手拍摄像头；红框提示不响应快门）或手移开 / 换手型超时（取消）；
  *   手挪动超过阈值则解锁重新调整。
@@ -134,7 +144,11 @@ const TRACKPAD_ARM_MS = 150;
 /** 手掌缩放：握拳 / 张掌要连续保持这么久（ms）才算换手型，防手指扫过 / 检测抖动 */
 const PALM_SETTLE_MS = 110;
 /** 手掌缩放：手型变成别的样子（或手离开画面）超过这么久（ms）就忘掉基线，下次手型只当新基线 */
-const PALM_FORGET_MS = 420;
+const PALM_FORGET_MS = 650;
+/** 手掌缩放：候选手型中途漏检不超过这么久（ms）不重置稳定计时，容忍单帧抖动 */
+const PALM_BRIEF_MISS_MS = 90;
+/** 手掌缩放：每次触发后的等待区（ms）——期间手型变化只更新基线不触发，给用户准备下一个动作 */
+const ZOOM_PREPARE_MS = 2000;
 /** 手掌缩放：每次缩放后状态里短暂高亮「缩放」多久（ms） */
 const ZOOM_FLASH_MS = 450;
 /** 手掌缩放：一次「一格 Ctrl + 滚轮」（多数应用约 10% 缩放） */
@@ -155,6 +169,10 @@ const FRAME_STILL_PX = 6;
 const HIGHLIGHT_LINGER_MS = 2500;
 /** 👍 / 👎 保持这么久（ms）才算数，防手型扫过 */
 const THUMB_DECISION_MS = 180;
+/** 👍 / 👎 保持过程中允许短暂漏检多久（ms）：漏检不打断计时，避免手抖一帧就作废 */
+const DECISION_GRACE_MS = 160;
+/** 拇指按键状态保留多久（ms）：手短暂丢帧 / 左右手标签抖动时不清空「按下 / 已抬起」状态 */
+const THUMB_STATE_TTL_MS = 1200;
 /** 竖中指彩蛋：手背朝镜头 + 竖中指保持这么久（ms）才触发黑屏 */
 const EASTER_HOLD_MS = 500;
 
@@ -162,8 +180,34 @@ type Handedness = "Left" | "Right";
 type ThumbInfo = { pressed: boolean; down: boolean; up: boolean };
 type Layer = "none" | "cursor" | "trackpad";
 
+/** 一只手的按键状态（按稳定 key 存，跨帧保留） */
+interface ThumbState {
+  pressed: boolean;
+  armed: boolean;
+  lastSeen: number;
+}
+
+/** 当前帧的一只手 + 它的稳定 key + 这一帧的拇指按键事件 */
+export interface HandThumb {
+  hand: HandFeatures;
+  key: string;
+  thumb: ThumbInfo;
+}
+
+/** HUD 预激活进度（0~1）与阶段：光标 / 双指 / 语音 / 取景 / 👍👎 保持 */
+export interface HudProgress {
+  kind: "cursor" | "trackpad" | "voice" | "frame" | "decision" | "";
+  progress: number;
+}
+
 function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value));
+}
+
+/** 双指档手型：掌心朝镜头 + 食指中指伸直 + 无名指小指蜷起（拇指随意） */
+function isTwoFingerPose(hand: HandFeatures): boolean {
+  const f = hand.fingers;
+  return hand.palmFacing && f.index && f.middle && !f.ring && !f.pinky;
 }
 
 /** 竖中指：手背朝镜头、中指伸直、其余四指蜷起（拇指/食指/无名指/小指都不伸） */
@@ -191,12 +235,17 @@ function isIndexFramePose(hand: HandFeatures): boolean {
   return hand.indexPose && !isLShape(hand);
 }
 
-/** 手掌缩放手型：五根手指全张开 = `open`；四指全蜷起且拇指收拢 = `fist`（都要求掌心朝镜头） */
+/**
+ * 手掌缩放手型：四指全张开 = `open`；四指全蜷起且拇指没竖起来 = `fist`（都要求掌心朝镜头）。
+ * 竖大拇指 👍 / 👎 不算握拳（否则语音确认手势会被当成缩放基线，随后张手误触发缩放）。
+ */
 function palmZoomShape(hand: HandFeatures): "open" | "fist" | null {
   if (!hand.palmFacing) return null;
   const f = hand.fingers;
   if (f.index && f.middle && f.ring && f.pinky) return "open";
-  if (!f.index && !f.middle && !f.ring && !f.pinky && !f.thumb) return "fist";
+  if (!f.index && !f.middle && !f.ring && !f.pinky && !f.thumb && !hand.thumbUp && !hand.thumbDown) {
+    return "fist";
+  }
   return null;
 }
 
@@ -222,13 +271,18 @@ export class DefaultGestureController {
 
   /** 单手指档位：none / cursor（1 指）/ trackpad（2 指） */
   private layer: Layer = "none";
+  /** 当前档位归属的手（稳定 key，如 "Right"）：多手同框时只认这只手，不随置信度漂移 */
+  private layerKey = "";
   private cursorSince = 0;
   /** 当前档位识别丢失的起始时间：冷却保持期间冻结动作，超时才退出 */
   private layerLostSince = 0;
   private trackpadSince = 0;
 
-  /** 拇指按键状态（按左右手记）：必须先在「松开」态出现过才允许按下 */
-  private thumbState = new Map<Handedness, { pressed: boolean; armed: boolean }>();
+  /**
+   * 拇指按键状态（按稳定 key 存，跨帧保留）：必须先在「松开」态出现过才允许按下。
+   * 手短暂丢帧 / MediaPipe 左右手标签抖动时不清空，避免「按下 / 松开」边沿被吞。
+   */
+  private thumbState = new Map<string, ThumbState>();
 
   /* 左键按住（光标档） */
   private leftDown = false;
@@ -253,9 +307,10 @@ export class DefaultGestureController {
   private palmCandidateSince = 0;
   /** 手型不是握拳 / 张掌（或手离开画面）的起始时间：超过 PALM_FORGET_MS 忘掉基线 */
   private palmOtherSince = 0;
-  private zoomLastFireAt = 0;
-  /** 上次缩放方向：+1 放大 / -1 缩小 / 0 还没触发过（冷却时间内只拦反向回程） */
-  private zoomLastDir: 1 | -1 | 0 = 0;
+  /** 候选手型中途漏检的起始时间（短暂漏检不重置稳定计时） */
+  private palmMissSince = 0;
+  /** 缩放等待区截止时间（performance.now 口径）：之前手型变化只更新基线不触发 */
+  private zoomWaitUntil = 0;
   private zoomFlashUntil = 0;
   private zoomFlashDir: 1 | -1 = 1;
 
@@ -264,8 +319,15 @@ export class DefaultGestureController {
   private voiceSince = 0;
   private voiceReleaseSince = 0;
   private voicePending = false;
+  /** 语音已结束、识别结果还没回来（或刚确认完等待发送）：这期间 👍 / 👎 也要能确认 / 取消 */
+  private voiceAwaiting = false;
+  /** 本次语音结束（👍 / 👎 / 手放下）后，必须先把手移开嘴边才允许开始下一段，防止原地连续重启 */
+  private voiceBlocked = false;
   private decisionDir: "up" | "down" | "" = "";
   private decisionSince = 0;
+  private decisionLastSeen = 0;
+  /** 最近一次 update 里语音激活需要的保持时长（HUD 进度环用） */
+  private voiceHoldNeed = 240;
 
   /* 取景（反手食指拍摄像头 / L 形红框提示） */
   private frameActive = false;
@@ -283,6 +345,8 @@ export class DefaultGestureController {
   private lockedIndexB = { x: 0, y: 0 };
   /** 锁定后手型不成立（没按快门）的起始时间 */
   private frameLostSince = 0;
+  /** 最近一次 update 里取景锁定需要的稳定时长（HUD 进度环用） */
+  private frameHoldNeed = 380;
   private frameRect: ScreenRect | null = null;
   private frameCamRect: CamRect | null = null;
   private frameLastKey = "";
@@ -307,8 +371,11 @@ export class DefaultGestureController {
     this.voiceSince = 0;
     this.voiceReleaseSince = 0;
     this.voicePending = false;
+    this.voiceAwaiting = false;
+    this.voiceBlocked = false;
     this.decisionDir = "";
     this.decisionSince = 0;
+    this.decisionLastSeen = 0;
     this.abortFrame();
     this.shotLocked = false;
     this.thumbState.clear();
@@ -358,7 +425,67 @@ export class DefaultGestureController {
     this.voicePending = pending;
     this.decisionDir = "";
     this.decisionSince = 0;
+    this.decisionLastSeen = 0;
     if (!pending) this.lastStatusKey = "";
+  }
+
+  /**
+   * 语音「识别中」窗口：手已放下 / 已点 👍，识别结果还没回来。
+   * 这期间也允许 👍（识别完自动发送）/ 👎（取消并丢弃），不用等待确认卡片出来再比一次。
+   */
+  setVoiceAwaiting(active: boolean): void {
+    if (this.voiceAwaiting === active) return;
+    this.voiceAwaiting = active;
+    this.decisionDir = "";
+    this.decisionSince = 0;
+    this.decisionLastSeen = 0;
+  }
+
+  /** HUD 预激活进度（0~1）：光标 / 双指 / 语音 / 取景 / 👍👎 保持 */
+  hudProgress(now: number): HudProgress {
+    if (this.layer === "none" && this.cursorSince !== 0) {
+      return {
+        kind: "cursor",
+        progress: clamp((now - this.cursorSince) / POINTER_ENTER_MS, 0, 1),
+      };
+    }
+    if (this.layer === "none" && this.trackpadSince !== 0) {
+      return {
+        kind: "trackpad",
+        progress: clamp((now - this.trackpadSince) / TRACKPAD_ARM_MS, 0, 1),
+      };
+    }
+    if (this.layer === "cursor" && this.trackpadSince !== 0) {
+      return {
+        kind: "trackpad",
+        progress: clamp((now - this.trackpadSince) / TRACKPAD_ARM_MS, 0, 1),
+      };
+    }
+    if (this.layer === "trackpad" && this.cursorSince !== 0) {
+      return {
+        kind: "cursor",
+        progress: clamp((now - this.cursorSince) / POINTER_ENTER_MS, 0, 1),
+      };
+    }
+    if (this.voiceSince !== 0 && !this.voiceActive) {
+      return {
+        kind: "voice",
+        progress: clamp((now - this.voiceSince) / Math.max(1, this.voiceHoldNeed), 0, 1),
+      };
+    }
+    if (this.decisionDir !== "" && this.decisionSince !== 0) {
+      return {
+        kind: "decision",
+        progress: clamp((now - this.decisionSince) / THUMB_DECISION_MS, 0, 1),
+      };
+    }
+    if (this.frameActive && !this.frameLocked && this.frameSince !== 0) {
+      return {
+        kind: "frame",
+        progress: clamp((now - this.frameSince) / Math.max(1, this.frameHoldNeed), 0, 1),
+      };
+    }
+    return { kind: "", progress: 0 };
   }
 
   /** 画面归一化坐标 → 屏幕物理像素（留出 margin 让边缘可达） */
@@ -400,32 +527,93 @@ export class DefaultGestureController {
   /* ───────────── 拇指按键 ───────────── */
 
   /**
-   * 更新一只手的拇指按键状态（带迟滞 + 「先抬起过才能按」）：
-   * 按下 = 拇指内扣压掌（拇指尖到掌心距离 < 阈值，且拇指尖确实落进掌心）；
-   * 松开 = 距离回到阈值 × 1.28 以上，或拇指又离开掌心。
+   * 拇指按键判定（带迟滞 + 「先抬起过才能按」）：
+   * 按下 = 拇指内扣压掌：拇指尖离掌心足够近（`thumbPalm < thumbPress`）、跨过食指根线进入掌心
+   *        （`thumbAcross > -0.2`）、落在指根连线以下（`thumbInPalm > -0.1`），且
+   *        **指节明显弯折（`thumbIpAngle < 150`）或指尖压得很深（`thumbInPalm > 0.12`）**。
+   *        —— 实测 MediaPipe：自然「食指指人」拇指就扣在掌边（thumbPalm≈0.30、thumbInPalm≈0.01、
+   *        指节≈134°），旧条件要求 thumbInPalm > 0.2 会把整个按压手势拒掉；而双指放松时拇指
+   *        平搭在蜷起的手指上（thumbInPalm≈-0.05、指节≈160°），加上「弯折 / 深压」条件才不会误按。
+   * 松开 = 拇指离开掌心：距离回到阈值 × 1.3 以上、横向退回食指一侧、或拇指抬回指根线以上。
    */
-  private updateThumb(hand: HandFeatures, th: GestureThresholds): ThumbInfo {
-    const key = hand.handedness;
-    let state = this.thumbState.get(key);
-    if (!state) {
-      state = { pressed: false, armed: false };
-      this.thumbState.set(key, state);
+  private isThumbPressed(hand: HandFeatures, th: GestureThresholds, prev: boolean): boolean {
+    const palm = hand.thumbPalm;
+    const across = hand.thumbAcross;
+    const inPalm = hand.thumbInPalm;
+    const bent = hand.thumbIpAngle < 150;
+    if (!prev) {
+      return (
+        palm < th.thumbPress && across > -0.2 && inPalm > -0.1 && (bent || inPalm > 0.12)
+      );
     }
-    const prev = state.pressed;
-    const pressed = prev
-      ? hand.thumbPalm < th.thumbPress * 1.28 && hand.thumbInPalm > 0.03
-      : hand.thumbPalm < th.thumbPress && hand.thumbInPalm > 0.2;
-    let down = false;
-    if (pressed && !prev) {
-      if (state.armed) {
-        down = true;
-        state.armed = false;
+    return (
+      palm < th.thumbPress * 1.25 &&
+      across > -0.28 &&
+      inPalm > -0.12 &&
+      (hand.thumbIpAngle < 152 || inPalm > 0.08)
+    );
+  }
+
+  /**
+   * 每帧更新所有手的拇指按键状态，返回「手 + 稳定 key + 按键边沿」。
+   *
+   * - 稳定 key：默认用真实左右手；同帧两只手标签撞车时第二只加 `#2` 后缀，互不覆盖状态；
+   * - 左右手抖动：画面里只有一只手、当前 key 没状态，而另一只手的旧状态刚刚还在（< 400ms）
+   *   就迁移过来 —— 否则每抖一次都会把「已抬起 / 按下」状态清掉，点击就丢了；
+   * - 手短暂离开画面：状态保留 `THUMB_STATE_TTL_MS`，回来时如果拇指已经松开仍能发出 up。
+   */
+  private updateHandThumbs(
+    hands: HandFeatures[],
+    now: number,
+    th: GestureThresholds,
+  ): HandThumb[] {
+    const used = new Map<Handedness, number>();
+    const keys = hands.map((hand) => {
+      const count = used.get(hand.handedness) ?? 0;
+      used.set(hand.handedness, count + 1);
+      return count === 0 ? hand.handedness : `${hand.handedness}#${count + 1}`;
+    });
+    if (hands.length === 1) {
+      const key = keys[0];
+      if (!this.thumbState.has(key)) {
+        const otherKey = key === "Left" ? "Right" : "Left";
+        const other = this.thumbState.get(otherKey);
+        if (other && now - other.lastSeen < 400) {
+          this.thumbState.delete(otherKey);
+          this.thumbState.set(key, other);
+        }
       }
-    } else if (!pressed) {
-      state.armed = true;
     }
-    state.pressed = pressed;
-    return { pressed, down, up: prev && !pressed };
+    for (const [key, state] of [...this.thumbState]) {
+      if (!keys.includes(key) && now - state.lastSeen > THUMB_STATE_TTL_MS) {
+        this.thumbState.delete(key);
+      }
+    }
+    const out: HandThumb[] = [];
+    for (let i = 0; i < hands.length; i += 1) {
+      const hand = hands[i];
+      const key = keys[i];
+      let state = this.thumbState.get(key);
+      if (!state) {
+        state = { pressed: false, armed: false, lastSeen: now };
+        this.thumbState.set(key, state);
+      }
+      state.lastSeen = now;
+      const prev = state.pressed;
+      const pressed = this.isThumbPressed(hand, th, prev);
+      let down = false;
+      if (pressed && !prev) {
+        if (state.armed) {
+          down = true;
+          state.armed = false;
+        }
+      } else if (!pressed) {
+        state.armed = true;
+      }
+      state.pressed = pressed;
+      out.push({ hand, key, thumb: { pressed, down, up: prev && !pressed } });
+    }
+    return out;
   }
 
   /* ───────────── 语音 ───────────── */
@@ -451,24 +639,24 @@ export class DefaultGestureController {
     return tip.y > 0.48 && tip.y < 0.92 && Math.abs(tip.x - 0.5) < 0.22 && primary.wrist.y > tip.y;
   }
 
-  /** 👍 / 👎 保持 `THUMB_DECISION_MS` 才返回方向；触发后清零（防连发） */
+  /**
+   * 👍 / 👎 保持 `THUMB_DECISION_MS` 才返回方向；触发后清零（防连发）。
+   * 中途允许 `DECISION_GRACE_MS` 的短暂漏检（手抖 / 关键点抖动）不打断计时。
+   */
   private updateDecision(hands: HandFeatures[], now: number): "up" | "down" | null {
     const up = hands.some((hand) => hand.thumbUp);
     const down = !up && hands.some((hand) => hand.thumbDown);
     const dir: "up" | "down" | "" = up ? "up" : down ? "down" : "";
-    if (!dir) {
-      this.decisionDir = "";
-      this.decisionSince = 0;
-      return null;
-    }
-    if (this.decisionDir !== dir) {
+    if (!dir) return null;
+    if (this.decisionDir !== dir || now - this.decisionLastSeen > DECISION_GRACE_MS) {
       this.decisionDir = dir;
       this.decisionSince = now;
-      return null;
     }
+    this.decisionLastSeen = now;
     if (now - this.decisionSince >= THUMB_DECISION_MS) {
       this.decisionDir = "";
       this.decisionSince = 0;
+      this.decisionLastSeen = 0;
       return dir;
     }
     return null;
@@ -493,6 +681,7 @@ export class DefaultGestureController {
   private exitCursor(): void {
     this.releaseLeft();
     if (this.layer === "cursor") this.layer = "none";
+    this.layerKey = "";
     this.cursorSince = 0;
     this.layerLostSince = 0;
   }
@@ -500,6 +689,7 @@ export class DefaultGestureController {
   private exitTrackpad(): void {
     this.releaseRight();
     if (this.layer === "trackpad") this.layer = "none";
+    this.layerKey = "";
     this.trackpadSince = 0;
     this.layerLostSince = 0;
     this.scrollPrev = null;
@@ -512,6 +702,7 @@ export class DefaultGestureController {
     this.releaseLeft();
     this.releaseRight();
     this.layer = "none";
+    this.layerKey = "";
     this.cursorSince = 0;
     this.layerLostSince = 0;
     this.trackpadSince = 0;
@@ -552,8 +743,8 @@ export class DefaultGestureController {
     this.palmCandidate = "";
     this.palmCandidateSince = 0;
     this.palmOtherSince = 0;
-    this.zoomLastFireAt = 0;
-    this.zoomLastDir = 0;
+    this.palmMissSince = 0;
+    this.zoomWaitUntil = 0;
     this.zoomFlashUntil = 0;
   }
 
@@ -561,8 +752,8 @@ export class DefaultGestureController {
    * 手掌开合缩放：攥拳 → 张掌 = 放大 10%，张掌 → 攥拳 = 缩小 10%（Ctrl + 滚轮一格）。
    *
    * - 握拳 / 张掌要连续稳定 `PALM_SETTLE_MS` 才算换手型；起步第一个稳定手型只当基线，不触发。
-   * - 冷却 `zoomCooldownMs` 内只吞掉**反向回程**（攥拳→张掌放大后，回攥拳不缩小；张掌→攥拳缩小后，
-   *   回张掌不放大），同方向连做不受冷却限制 —— 快速「攥拳→张掌→攥拳→张掌…」可连续放大。
+   * - 每次触发后进入等待区 `max(ZOOM_PREPARE_MS, zoomCooldownMs)`（默认 2 秒）：
+   *   期间手型变化只更新基线不触发，给用户留时间准备下一个动作；等待区结束后再换手型才触发。
    * - 手型变成别的样子 / 手离开画面超过 `PALM_FORGET_MS` 忘掉基线，下次重新取基线不触发。
    */
   private updatePalmZoom(
@@ -576,8 +767,15 @@ export class DefaultGestureController {
       return;
     }
     if (!shape) {
-      this.palmCandidate = "";
-      this.palmCandidateSince = 0;
+      // 候选手型短暂漏检（手型过渡帧 / 单帧抖动）不立刻清零稳定计时，超过 PALM_BRIEF_MISS_MS 才清
+      if (this.palmCandidate !== "") {
+        if (this.palmMissSince === 0) this.palmMissSince = now;
+        else if (now - this.palmMissSince >= PALM_BRIEF_MISS_MS) {
+          this.palmCandidate = "";
+          this.palmCandidateSince = 0;
+          this.palmMissSince = 0;
+        }
+      }
       if (this.palmShape !== "none") {
         if (this.palmOtherSince === 0) this.palmOtherSince = now;
         else if (now - this.palmOtherSince >= PALM_FORGET_MS) {
@@ -587,6 +785,7 @@ export class DefaultGestureController {
       }
       return;
     }
+    this.palmMissSince = 0;
     this.palmOtherSince = 0;
     if (this.palmCandidate !== shape) {
       this.palmCandidate = shape;
@@ -598,11 +797,10 @@ export class DefaultGestureController {
     const prev = this.palmShape;
     this.palmShape = shape;
     if (prev === "none") return;
+    // 等待区：手型照样记成新基线，但这一下不触发缩放
+    if (now < this.zoomWaitUntil) return;
     const dir: 1 | -1 = shape === "open" ? 1 : -1;
-    const cooling = this.zoomLastDir !== 0 && now - this.zoomLastFireAt < th.zoomCooldownMs;
-    if (cooling && dir !== this.zoomLastDir) return;
-    this.zoomLastFireAt = now;
-    this.zoomLastDir = dir;
+    this.zoomWaitUntil = now + Math.max(ZOOM_PREPARE_MS, th.zoomCooldownMs);
     this.zoomFlashUntil = now + ZOOM_FLASH_MS;
     this.zoomFlashDir = dir;
     this.cb.onZoom(dir * ZOOM_WHEEL_STEP);
@@ -615,12 +813,14 @@ export class DefaultGestureController {
     screen: ScreenInfo,
     gestures: GestureSettings,
     enabled: GestureSettings["enabled"],
+    frozen: boolean,
   ): void {
     const th = gestures.thresholds;
     const canClick = enabled.leftClick || enabled.drag;
     if (!canClick) this.releaseLeft();
     const target = this.toScreen(primary.indexTip, screen, gestures.cursorMargin);
-    if (canClick && thumb.down && !this.leftDown) {
+    // 冻结保持期间不接受新的按下（手型已经走样，避免握拳 / 换手型时误点），但仍处理松开防按键卡住
+    if (canClick && thumb.down && !this.leftDown && !frozen) {
       // 按下瞬间：光标先落到当前食指尖，再冻结 —— 之后食指不动，落点就是按下的位置
       this.moveCursorTo(target, 1);
       this.leftDown = true;
@@ -629,29 +829,23 @@ export class DefaultGestureController {
       this.cb.onButton("left", "down");
     }
     if (this.leftDown) {
-      if (!this.leftMoved) {
+      if (!frozen && !this.leftMoved) {
         const dx = target.x - this.leftPressCursor.x;
         const dy = target.y - this.leftPressCursor.y;
         if (Math.hypot(dx, dy) > DRAG_START_PX) this.leftMoved = true;
       }
-      if (this.leftMoved) {
-        this.moveCursorTo(target, th.cursorSmooth);
-        this.emitStatus({
-          mode: "left-down",
-          label: "左键拖拽中（松开结束）",
-          voiceActive: false,
-          pausedByGesture: false,
-          frameRect: null,
-        });
-      } else {
-        this.emitStatus({
-          mode: "left-down",
-          label: "左键按下…",
-          voiceActive: false,
-          pausedByGesture: false,
-          frameRect: null,
-        });
-      }
+      if (this.leftMoved && !frozen) this.moveCursorTo(target, th.cursorSmooth);
+      this.emitStatus({
+        mode: "left-down",
+        label: frozen
+          ? "左键按住（识别保持中）"
+          : this.leftMoved
+            ? "左键拖拽中（松开结束）"
+            : "左键按下…",
+        voiceActive: false,
+        pausedByGesture: false,
+        frameRect: null,
+      });
       if (canClick && thumb.up) {
         this.leftDown = false;
         this.cb.onButton("left", "up");
@@ -660,6 +854,8 @@ export class DefaultGestureController {
       }
       return;
     }
+    // 识别保持期间（pointing 短暂不成立）：冻结光标，但上面的拇指按下 / 松开照常处理
+    if (frozen) return;
     this.moveCursorTo(target, th.cursorSmooth);
     this.emitStatus({
       mode: "cursor",
@@ -688,12 +884,14 @@ export class DefaultGestureController {
     screen: ScreenInfo,
     gestures: GestureSettings,
     enabled: GestureSettings["enabled"],
+    frozen: boolean,
   ): void {
     const th = gestures.thresholds;
     const canRight = enabled.rightClick || enabled.rightDrag;
     if (!canRight) this.releaseRight();
     if (canRight) {
-      if (thumb.down && !this.rightDown) {
+      // 冻结保持期间不接受新的按下（手型已经走样，避免握拳 / 换手型时误触发右键），但仍处理松开
+      if (thumb.down && !this.rightDown && !frozen) {
         this.rightDown = true;
         this.rightMoved = false;
         this.rightPressPalm = this.toScreen(primary.center, screen, gestures.cursorMargin);
@@ -712,22 +910,29 @@ export class DefaultGestureController {
     // 右键按住：先冻结光标，移动超过阈值后跟随掌心拖动
     if (this.rightDown) {
       const target = this.toScreen(primary.center, screen, gestures.cursorMargin);
-      if (!this.rightMoved) {
+      if (!frozen && !this.rightMoved) {
         const dx = target.x - this.rightPressPalm.x;
         const dy = target.y - this.rightPressPalm.y;
         if (Math.hypot(dx, dy) > DRAG_START_PX) this.rightMoved = true;
       }
-      if (this.rightMoved) this.moveCursorTo(target, th.cursorSmooth);
-      this.scrollPrev = { x: cx, y: cy };
+      if (this.rightMoved && !frozen) this.moveCursorTo(target, th.cursorSmooth);
+      if (!frozen) this.scrollPrev = { x: cx, y: cy };
       this.emitStatus({
         mode: "right-down",
-        label: this.rightMoved ? "右键拖拽中（松开结束）" : "右键按下…",
+        label: frozen
+          ? "右键按住（识别保持中）"
+          : this.rightMoved
+            ? "右键拖拽中（松开结束）"
+            : "右键按下…",
         voiceActive: false,
         pausedByGesture: false,
         frameRect: null,
       });
       return;
     }
+
+    // 识别保持期间：冻结滚轮，但上面的右键按下 / 松开照常处理
+    if (frozen) return;
 
     // 两指整体移动 = 滚轮
     if (this.scrollPrev && enabled.scroll) {
@@ -848,16 +1053,17 @@ export class DefaultGestureController {
   private updateFrame(
     now: number,
     hands: HandFeatures[],
-    thumbs: Map<Handedness, ThumbInfo>,
+    handThumbs: HandThumb[],
     gestures: GestureSettings,
     screen: ScreenInfo,
   ): boolean {
     const th = gestures.thresholds;
+    this.frameHoldNeed = th.frameHoldMs;
 
     /* ① 已锁定：框冻结；拍摄像头先判快门（红框提示不响应快门） */
     if (this.frameActive && this.frameLocked && this.frameRect) {
       const shutter =
-        this.frameMode === "camera" && Array.from(thumbs.values()).some((info) => info.down);
+        this.frameMode === "camera" && handThumbs.some((item) => item.thumb.down);
       if (shutter && this.frameCamRect) {
         const rectNow = this.frameRect;
         const camNow = this.frameCamRect;
@@ -1108,7 +1314,6 @@ export class DefaultGestureController {
     const { now, hands, face, gestures, voice, screen } = ctx;
     const enabled = gestures.enabled;
     const th = gestures.thresholds;
-    const primary = hands.length > 0 ? hands[0] : null;
 
     /* ——— ⭐ 竖中指彩蛋（隐藏，最高优先级，不进动作列表/配置） ———
      * 手背朝镜头 + 竖中指，保持 EASTER_HOLD_MS 后触发全屏黑屏：
@@ -1163,24 +1368,23 @@ export class DefaultGestureController {
       this.cb.onEasterEgg(null);
     }
 
-    /* ——— 拇指按键状态：每只手每帧只算一次（离场的手清掉状态） ——— */
-    const present = new Set<Handedness>(hands.map((hand) => hand.handedness));
-    for (const key of Array.from(this.thumbState.keys())) {
-      if (!present.has(key)) this.thumbState.delete(key);
-    }
-    const thumbs = new Map<Handedness, ThumbInfo>();
-    for (const hand of hands) thumbs.set(hand.handedness, this.updateThumb(hand, th));
+    /* ——— 拇指按键状态：每只手每帧只算一次（稳定 key / 左右手抖动迁移 / 跨帧保留） ——— */
+    const handThumbs = this.updateHandThumbs(hands, now, th);
+    const primary = handThumbs[0]?.hand ?? null;
 
-    /* ——— ① 语音待确认：👍 发送 / 👎 丢弃（不阻塞其他手势） ——— */
-    if (this.voicePending) {
+    /* ——— ① 语音确认：👍 发送 / 👎 丢弃（待确认、识别中都可以；不阻塞其他手势） ——— */
+    if (this.voicePending || this.voiceAwaiting) {
       const decision = this.updateDecision(hands, now);
       if (decision === "up") {
+        const wasPending = this.voicePending;
         this.voicePending = false;
+        this.voiceAwaiting = false;
         this.lastStatusKey = "";
+        this.resetPalmZoom();
         this.cb.onVoiceConfirm();
         this.emitStatus({
           mode: "idle",
-          label: "已确认语音",
+          label: wasPending ? "已确认语音" : "已确认：识别完成后发送",
           voiceActive: false,
           pausedByGesture: false,
           frameRect: null,
@@ -1189,7 +1393,9 @@ export class DefaultGestureController {
       }
       if (decision === "down") {
         this.voicePending = false;
+        this.voiceAwaiting = false;
         this.lastStatusKey = "";
+        this.resetPalmZoom();
         this.cb.onVoiceCancel();
         this.emitStatus({
           mode: "idle",
@@ -1202,8 +1408,9 @@ export class DefaultGestureController {
       }
     }
 
-    /* ——— ② 小指靠嘴 → 语音 ——— */
-    const wantVoice = enabled.voice && !!primary && this.nearMouth(primary, face, voice);
+    /* ——— ② 小指靠嘴 → 语音（任意一只手靠嘴都算，多手同框时不被主手切换打断） ——— */
+    const wantVoice = enabled.voice && hands.some((hand) => this.nearMouth(hand, face, voice));
+    this.voiceHoldNeed = Math.max(th.voiceHoldMs, voice.holdMs);
     if (this.voiceActive) {
       this.resetPalmZoom();
       const decision = this.updateDecision(hands, now);
@@ -1211,6 +1418,7 @@ export class DefaultGestureController {
         this.voiceActive = false;
         this.voiceSince = 0;
         this.voiceReleaseSince = 0;
+        this.voiceBlocked = true;
         this.resetSingleHand();
         this.abortFrame();
         this.cb.onVoiceConfirm();
@@ -1227,6 +1435,7 @@ export class DefaultGestureController {
         this.voiceActive = false;
         this.voiceSince = 0;
         this.voiceReleaseSince = 0;
+        this.voiceBlocked = true;
         this.resetSingleHand();
         this.abortFrame();
         this.cb.onVoiceCancel();
@@ -1247,6 +1456,7 @@ export class DefaultGestureController {
         // 手放下 = 正常结束并去识别（不是取消）
         this.voiceActive = false;
         this.voiceReleaseSince = 0;
+        this.voiceBlocked = true;
         this.cb.onVoiceStop();
         this.cb.onEvent("voice", "语音输入结束，正在识别…");
       }
@@ -1262,9 +1472,23 @@ export class DefaultGestureController {
       return;
     }
     if (wantVoice) {
+      if (this.voiceBlocked) {
+        // 上一段语音刚结束（👍 / 👎 / 手放下）：手还没离开嘴边，不能原地又开一段
+        this.voiceSince = 0;
+        this.resetSingleHand();
+        this.abortFrame();
+        this.emitStatus({
+          mode: "idle",
+          label: "语音已结束（手离开嘴边后再比一次可重新开始）",
+          voiceActive: false,
+          pausedByGesture: false,
+          frameRect: null,
+        });
+        return;
+      }
       this.resetPalmZoom();
       if (this.voiceSince === 0) this.voiceSince = now;
-      if (now - this.voiceSince >= Math.max(th.voiceHoldMs, voice.holdMs)) {
+      if (now - this.voiceSince >= this.voiceHoldNeed) {
         this.voiceActive = true;
         this.voiceSince = 0;
         this.voiceReleaseSince = 0;
@@ -1285,83 +1509,153 @@ export class DefaultGestureController {
       });
       return;
     }
+    this.voiceBlocked = false;
     this.voiceSince = 0;
 
     /* ——— ③ 双手取景（反手食指拍摄像头 / L 形红框提示） ——— */
-    if (this.updateFrame(now, hands, thumbs, gestures, screen)) {
+    if (this.updateFrame(now, hands, handThumbs, gestures, screen)) {
       this.resetPalmZoom();
       return;
     }
 
     /* ——— ④ 单手指档位 ——— */
-    if (!primary) {
+    if (handThumbs.length === 0) {
       // 手完全离开画面：正在用的档位先进入识别丢失冷却（冻结），超时才退出并松开按住的键
-      if (this.layer !== "none" && this.holdLayer(now, th)) return;
+      if (this.layer !== "none" && this.holdLayer(now, th)) {
+        this.updatePalmZoom(null, now, th, enabled.zoom);
+        return;
+      }
       this.resetSingleHand();
       this.updatePalmZoom(null, now, th, enabled.zoom);
       this.emitStatus(this.idleStatus(null));
       return;
     }
-    const thumb = thumbs.get(primary.handedness);
-    if (!thumb) {
-      this.emitStatus(this.idleStatus(primary));
-      return;
-    }
-    const f = primary.fingers;
-    const palmOk = primary.palmFacing;
-    const twoFinger = palmOk && f.index && f.middle && !f.ring && !f.pinky;
+
     const trackpadEnabled = enabled.scroll || enabled.rightClick || enabled.rightDrag;
 
-    // 手掌开合缩放（攥拳 ↔ 张掌）：独立于档位，每帧喂给它当前手型
-    this.updatePalmZoom(palmZoomShape(primary), now, th, enabled.zoom);
+    // 手掌开合缩放（攥拳 ↔ 张掌）：独立于档位，取画面里最像缩放的一只手
+    const zoomInfo =
+      handThumbs.find((item) => palmZoomShape(item.hand) !== null) ?? handThumbs[0];
+    this.updatePalmZoom(palmZoomShape(zoomInfo.hand), now, th, enabled.zoom);
 
-    // 已有档位：手型对得上就继续；突然识别不到先冻结冷却（不移动、不滚动、不退出），超时才换挡
+    const canCursor = (hand: HandFeatures): boolean => enabled.cursor && hand.pointing;
+    const canTrackpad = (hand: HandFeatures): boolean => trackpadEnabled && isTwoFingerPose(hand);
+    const findLayerOwner = (ok: (hand: HandFeatures) => boolean): HandThumb | null => {
+      const exact = handThumbs.find((item) => item.key === this.layerKey);
+      if (exact) return exact;
+      // 左右手标签抖动：画面里只有一只手且手型符合当前档位，就继续认它
+      if (handThumbs.length === 1 && ok(handThumbs[0].hand)) return handThumbs[0];
+      return null;
+    };
+
+    // 已有档位：手型对得上就继续；手型走样先冻结保持（期间仍处理拇指按键），
+    // 同时允许另一只手 / 同一只手的新手型并行起档，到时间直接换挡，不再被 lostCooldown 拖住。
     if (this.layer === "cursor") {
-      if (enabled.cursor && primary.pointing) {
+      const owner = findLayerOwner(canCursor);
+      if (owner && enabled.cursor && owner.hand.pointing) {
+        this.layerKey = owner.key;
         this.layerLostSince = 0;
-        this.updateCursor(primary, thumb, screen, gestures, enabled);
+        this.trackpadSince = 0;
+        this.updateCursor(owner.hand, owner.thumb, screen, gestures, enabled, false);
         return;
       }
-      if (this.holdLayer(now, th)) return;
+      const alt = handThumbs.find((item) => canTrackpad(item.hand));
+      if (alt) {
+        if (this.trackpadSince === 0) this.trackpadSince = now;
+        if (now - this.trackpadSince >= TRACKPAD_ARM_MS) {
+          this.exitCursor();
+          this.trackpadSince = 0;
+          this.layerKey = alt.key;
+          this.enterTrackpad(alt.hand, screen);
+          this.updateTrackpad(alt.hand, alt.thumb, now, screen, gestures, enabled, false);
+          return;
+        }
+      } else {
+        this.trackpadSince = 0;
+      }
+      if (owner) {
+        if (this.holdLayer(now, th)) {
+          this.updateCursor(owner.hand, owner.thumb, screen, gestures, enabled, true);
+          return;
+        }
+      } else if (this.holdLayer(now, th)) {
+        return;
+      }
       this.exitCursor();
     } else if (this.layer === "trackpad") {
-      if (trackpadEnabled && twoFinger) {
+      const owner = findLayerOwner(canTrackpad);
+      if (owner && trackpadEnabled && isTwoFingerPose(owner.hand)) {
+        this.layerKey = owner.key;
         this.layerLostSince = 0;
-        this.updateTrackpad(primary, thumb, now, screen, gestures, enabled);
+        this.cursorSince = 0;
+        this.updateTrackpad(owner.hand, owner.thumb, now, screen, gestures, enabled, false);
         return;
       }
-      if (this.holdLayer(now, th)) return;
+      const alt = handThumbs.find((item) => canCursor(item.hand));
+      if (alt) {
+        if (this.cursorSince === 0) this.cursorSince = now;
+        if (now - this.cursorSince >= POINTER_ENTER_MS) {
+          this.exitTrackpad();
+          this.cursorSince = 0;
+          this.layer = "cursor";
+          this.layerKey = alt.key;
+          this.layerLostSince = 0;
+          this.ensureCursor(screen);
+          this.leftDown = false;
+          this.leftMoved = false;
+          this.resetPalmZoom();
+          this.updateCursor(alt.hand, alt.thumb, screen, gestures, enabled, false);
+          return;
+        }
+      } else {
+        this.cursorSince = 0;
+      }
+      if (owner) {
+        if (this.holdLayer(now, th)) {
+          this.updateTrackpad(owner.hand, owner.thumb, now, screen, gestures, enabled, true);
+          return;
+        }
+      } else if (this.holdLayer(now, th)) {
+        return;
+      }
       this.exitTrackpad();
     }
 
     // 双指档：两指整体滑动 = 滚轮；拇指按 = 右键
-    if (trackpadEnabled && twoFinger) {
+    const tpInfo = handThumbs.find((item) => canTrackpad(item.hand));
+    if (tpInfo) {
       if (this.trackpadSince === 0) this.trackpadSince = now;
       if (now - this.trackpadSince < TRACKPAD_ARM_MS) {
-        this.emitStatus(this.idleStatus(primary, "双指档准备…"));
+        this.emitStatus(this.idleStatus(tpInfo.hand, "双指档准备…"));
         return;
       }
-      this.enterTrackpad(primary, screen);
-      this.updateTrackpad(primary, thumb, now, screen, gestures, enabled);
+      this.trackpadSince = 0;
+      this.cursorSince = 0;
+      this.layerKey = tpInfo.key;
+      this.enterTrackpad(tpInfo.hand, screen);
+      this.updateTrackpad(tpInfo.hand, tpInfo.thumb, now, screen, gestures, enabled, false);
       return;
     }
     this.trackpadSince = 0;
 
     // 光标档：食指指向 + 拇指按键
-    if (enabled.cursor && primary.pointing) {
+    const ptInfo = handThumbs.find((item) => canCursor(item.hand));
+    if (ptInfo) {
       if (this.cursorSince === 0) this.cursorSince = now;
       if (now - this.cursorSince < POINTER_ENTER_MS) {
-        this.emitStatus(this.idleStatus(primary, "指向准备…"));
+        this.emitStatus(this.idleStatus(ptInfo.hand, "指向准备…"));
         return;
       }
       this.layer = "cursor";
+      this.layerKey = ptInfo.key;
       this.cursorSince = 0;
       this.layerLostSince = 0;
+      this.trackpadSince = 0;
       this.ensureCursor(screen);
       this.leftDown = false;
       this.leftMoved = false;
       this.resetPalmZoom();
-      this.updateCursor(primary, thumb, screen, gestures, enabled);
+      this.updateCursor(ptInfo.hand, ptInfo.thumb, screen, gestures, enabled, false);
       return;
     }
     this.cursorSince = 0;

@@ -57,7 +57,7 @@ const ROWS: GestureRow[] = [
   {
     key: "zoom",
     name: "攥拳 ↔ 张掌 · 缩放（Ctrl + 滚轮）",
-    desc: "掌心朝镜头：攥拳后张开手掌 = 放大 10%；张开手掌后攥拳 = 缩小 10%。冷却时间内回程不触发，可连续攥拳 / 张掌持续放大或缩小。",
+    desc: "掌心朝镜头：攥拳后张开手掌 = 放大 10%；张开手掌后攥拳 = 缩小 10%。每次缩放后进入 2 秒等待区，期间手型变化不触发，准备好后再做下一个动作。",
     badge: "鼠标",
   },
   {
@@ -103,7 +103,7 @@ const DEFAULT_THRESHOLDS: GestureThresholds = {
   scrollGain: 1,
   cursorSmooth: 0.45,
   lostCooldownMs: 300,
-  zoomCooldownMs: 650,
+  zoomCooldownMs: 2000,
   voiceHoldMs: 220,
   frameHoldMs: 380,
   shhRatio: 0.62,
@@ -315,7 +315,7 @@ function resetThresholds(): void {
 
         <label class="slider-item">
           <div class="slider-item__top">
-            <b>缩放冷却时间</b>
+            <b>缩放等待区</b>
             <span class="slider-item__value"
               >{{ store.settings.gestures.thresholds.zoomCooldownMs }} ms</span
             >
@@ -323,13 +323,13 @@ function resetThresholds(): void {
           <input
             v-model.number="store.settings.gestures.thresholds.zoomCooldownMs"
             type="range"
-            min="200"
-            max="2000"
-            step="20"
+            min="2000"
+            max="5000"
+            step="100"
             @input="scheduleSave"
           />
           <span class="slider-item__hint"
-            >攥拳 / 张掌缩放后多久内反向回程不触发（同方向连做不受限）。</span
+            >每次缩放执行后等待多久再做下一个（默认 / 最少 2 秒）；等待期间手型变化只更新基线，不触发缩放。</span
           >
         </label>
 

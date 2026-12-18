@@ -14,6 +14,8 @@ export interface SystemSettings {
   /** 主界面（识别界面）是否置顶 */
   alwaysOnTop: boolean;
   launchMain: boolean;
+  /** 语音 HUD 悬浮窗（桌面右下角透明置顶：语音识别圆环 + 波形 / 文字 / 👍👎 面板，只在语音输入时出现） */
+  hud: boolean;
   theme: "light" | "dark";
 }
 
@@ -63,7 +65,7 @@ export interface GestureThresholds {
   cursorSmooth: number;
   /** 手势突然识别不到时冷却保持多久（ms）：期间动作立即冻结不继续，重新识别到接着用，超时才退出 */
   lostCooldownMs: number;
-  /** 手掌开合缩放：每次缩放后多久内反向回程不触发（ms，同方向连做不受限） */
+  /** 手掌开合缩放：每次缩放后的等待区（ms，至少 2 秒），期间手型变化只更新基线不触发 */
   zoomCooldownMs: number;
   /** 小指靠嘴保持多久开始聆听（ms） */
   voiceHoldMs: number;
@@ -115,8 +117,11 @@ export interface VoiceSettings {
   holdMs: number;
   /** 松开后延迟多久停止（防止说话时手抖断句） */
   releaseDelayMs: number;
+  /** 没命中语音指令时，焦点在输入框里是否自动把识别文字打进去 */
   autoType: boolean;
+  /** 自动输入完成后是否补一个回车 */
   enterAfterType: boolean;
+  /** 没命中指令且焦点不在输入框时，把文字写进剪贴板 */
   copyWhenNoFocus: boolean;
   commands: VoiceCommand[];
 }

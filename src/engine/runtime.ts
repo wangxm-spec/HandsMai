@@ -47,6 +47,7 @@ import {
   type GestureMode,
   type GestureStatus,
 } from "@/engine/gestures";
+import { HUD_EVENT, type HudPayload } from "@/engine/hud";
 import { HandTracker } from "@/engine/hands";
 import { routeVoiceText } from "@/engine/voiceRoute";
 
@@ -113,6 +114,16 @@ export interface HandDiagnostics {
   thumbPalm: number;
   /** 拇指尖落进掌心的深度（0 = 指根连线，1 = 手腕） */
   thumbInPalm: number;
+  /** 拇指尖沿指根连线的横向位置（0 = 食指根，1 = 小指根；负 = 还在食指一侧） */
+  thumbAcross: number;
+  /** 拇指指节弯曲角（2-3-4，度） */
+  thumbIpAngle: number;
+  /** 拇指 MCP → 指尖长度 / 手掌尺寸 */
+  thumbLength: number;
+  /** 拇指尖高出指根连线的距离 / 手掌尺寸（正 = 上方，负 = 下方） */
+  thumbAbove: number;
+  /** 其余四指蜷起的根数（0~4） */
+  foldedCount: number;
   /** 竖大拇指 👍 / 朝下 👎 */
   thumbUp: boolean;
   thumbDown: boolean;
@@ -136,6 +147,11 @@ export const engineHandDiagnostics = reactive<HandDiagnostics>({
   indexPose: false,
   thumbPalm: 0,
   thumbInPalm: 0,
+  thumbAcross: 0,
+  thumbIpAngle: 0,
+  thumbLength: 0,
+  thumbAbove: 0,
+  foldedCount: 0,
   thumbUp: false,
   thumbDown: false,
   tipMouthRatio: Number.NaN,
@@ -242,6 +258,14 @@ class EngineRuntime {
   private previewCanvas: HTMLCanvasElement | null = null;
   /** 「嘘」持续降音量的定时器（手势保持期间周期性降音量） */
   private shhVolumeTimer: number | null = null;
+  /** 语音已结束、识别结果还没回来（👍 / 👎 仍可确认 / 取消） */
+  private voiceAwaiting = false;
+  /** 语音 HUD 状态推送节流（~30fps） */
+  private lastHudEmit = 0;
+  private lastHudActive = false;
+  private lastHudEnabled = true;
+  /** 截图浮层是否开着（开着时语音 HUD 让位，别盖住浮层工具栏） */
+  private overlayOpen = false;
 
   /* ───────────── 生命周期 ───────────── */
 
@@ -324,6 +348,79 @@ class EngineRuntime {
     engineStatus.gestureLabel = status.label;
     engineStatus.voiceActive = status.voiceActive;
     engineStatus.pausedByGesture = status.pausedByGesture;
+  }
+
+  /* ───────────── 语音 HUD 悬浮层（桌面右下角） ───────────── */
+
+  /** 只有主窗负责驱动 HUD：调试窗也跑一份识别引擎，不推 HUD 免得两边打架 */
+  private isMainWindow(): boolean {
+    return useAppStore().windowLabel === "main";
+  }
+
+  /** 是否开启语音 HUD（系统配置 → 语音 HUD 悬浮窗；旧配置没有该字段时默认开启） */
+  private hudEnabled(): boolean {
+    return useAppStore().settings?.system.hud !== false;
+  }
+
+  /**
+   * 组装并推送语音 HUD 状态（~30fps 节流；进入非活动状态只推一次，让 HUD 窗淡出隐藏）。
+   * 只在语音相关时显示：小指靠嘴蓄力 / 聆听 / 识别中 / 待确认 / 文字停留。
+   */
+  private emitHud(now: number, settings: Settings): void {
+    if (!this.isMainWindow()) return;
+    const controller = this.controller;
+    const enabled = settings.system.hud !== false;
+    if (!controller) return;
+    const progress = controller.hudProgress(now);
+    const voiceArmed = progress.kind === "voice" && progress.progress > 0;
+    const voiceActive =
+      voiceTranscript.listening ||
+      voiceTranscript.pending ||
+      this.voiceAwaiting ||
+      Boolean(voiceTranscript.text);
+    const active = enabled && !this.overlayOpen && (voiceActive || voiceArmed);
+    if (!active) {
+      this.emitHudInactive(false);
+      return;
+    }
+    const changed = !this.lastHudActive || this.lastHudEnabled !== enabled;
+    if (!changed && now - this.lastHudEmit < 33) return;
+    this.lastHudEmit = now;
+    this.lastHudActive = true;
+    this.lastHudEnabled = enabled;
+    const progressKind: HudPayload["progressKind"] =
+      progress.kind === "voice" || progress.kind === "decision" ? progress.kind : "";
+    const payload: HudPayload = {
+      enabled,
+      active: true,
+      progress: progress.progress,
+      progressKind,
+      voice: {
+        listening: voiceTranscript.listening,
+        pending: voiceTranscript.pending,
+        awaiting: this.voiceAwaiting,
+        text: voiceTranscript.text,
+      },
+    };
+    void emit(HUD_EVENT, payload).catch(() => undefined);
+  }
+
+  /** 推一帧「非活动」状态让 HUD 淡出隐藏（状态没变时不重复推） */
+  private emitHudInactive(force: boolean): void {
+    if (!this.isMainWindow()) return;
+    const enabled = this.hudEnabled();
+    if (!force && !this.lastHudActive && this.lastHudEnabled === enabled) return;
+    this.lastHudActive = false;
+    this.lastHudEnabled = enabled;
+    this.lastHudEmit = 0;
+    const payload: HudPayload = {
+      enabled,
+      active: false,
+      progress: 0,
+      progressKind: "",
+      voice: { listening: false, pending: false, awaiting: false, text: "" },
+    };
+    void emit(HUD_EVENT, payload).catch(() => undefined);
   }
 
   private pushEvent(kind: string, text: string): void {
@@ -450,6 +547,11 @@ class EngineRuntime {
         if (suspended && this.controller) this.controller.reset();
       },
     );
+    // 截图浮层开 / 关：开着时语音 HUD 先藏起来，别盖住浮层工具栏
+    void listen<boolean>("hm://shot-overlay", (event) => {
+      this.overlayOpen = Boolean(event.payload);
+      if (this.overlayOpen) this.emitHudInactive(true);
+    }).catch(() => undefined);
   }
 
   private activeModel(kind: ModelView["kind"]): ModelView | null {
@@ -462,37 +564,56 @@ class EngineRuntime {
     if (this.unlistenVoicePartial) return;
     void listen<{ text: string; final: boolean }>("hm://voice-partial", (event) => {
       const { text, final } = event.payload ?? { text: "", final: false };
-      if (!text) return;
-      // 逐句累积：直接拼（识别器按句给，通常不带标点）
-      if (this.voiceAccum) this.voiceAccum += text;
-      else this.voiceAccum = text;
-      voiceTranscript.text = this.voiceAccum;
-      this.pushEvent("voice", final ? `识别：${text}` : `…${text}`);
-      // 尾巴句到了 = 整段结束：已取消就丢弃；已点过 👍 就直接发送；否则进待确认（等 👍 / 👎）
-      if (final) {
-        this.voiceBusy = false;
-        voiceTranscript.listening = false;
-        if (this.voiceDiscard) {
-          this.voiceDiscard = false;
-          this.voiceAccum = "";
-          return;
-        }
-        if (!this.voiceAccum) {
-          this.voiceAutoConfirm = false;
-          this.pushEvent("voice", "识别完成：没有听清内容");
-          voiceTranscript.pending = false;
-          return;
-        }
-        if (this.voiceAutoConfirm) {
-          this.voiceAutoConfirm = false;
-          this.pushEvent("voice", "已确认，自动发送");
-          this.sendVoiceText();
-        } else {
-          voiceTranscript.pending = true;
-          this.controller?.setVoicePending(true);
-          this.startVoicePendingTimer();
-          this.pushEvent("voice", `识别：${this.voiceAccum}（👍 发送 / 👎 丢弃）`);
-        }
+      // 空文本的非结束事件直接忽略；空的 final 是 Rust 补的「整段结束但没有文字」标记
+      if (!text && !final) return;
+      // 已经不在本次语音流程里（上一段迟到的 final）：忽略，别把新会话的状态清掉
+      if (
+        final &&
+        !this.voiceBusy &&
+        !this.voiceAwaiting &&
+        !voiceTranscript.listening &&
+        !voiceTranscript.pending
+      ) {
+        return;
+      }
+      if (text) {
+        // 逐句累积：直接拼（识别器按句给，通常不带标点）
+        if (this.voiceAccum) this.voiceAccum += text;
+        else this.voiceAccum = text;
+        voiceTranscript.text = this.voiceAccum;
+        this.pushEvent("voice", final ? `识别：${text}` : `…${text}`);
+      }
+      if (!final) return;
+      // 尾巴句到了 = 整段结束：已取消就丢弃；没识别到文字直接取消；已点过 👍 就直接发送；否则进待确认（等 👍 / 👎）
+      this.voiceBusy = false;
+      voiceTranscript.listening = false;
+      this.voiceAwaiting = false;
+      this.controller?.setVoiceAwaiting(false);
+      if (this.voiceDiscard) {
+        this.voiceDiscard = false;
+        this.voiceAccum = "";
+        voiceTranscript.text = "";
+        return;
+      }
+      if (!this.voiceAccum) {
+        // 没有语音文字 → 直接取消这一次语音，不弹待确认、不等 👍 / 👎
+        this.voiceAutoConfirm = false;
+        this.clearVoicePendingTimer();
+        voiceTranscript.pending = false;
+        voiceTranscript.text = "";
+        this.controller?.setVoicePending(false);
+        this.pushEvent("voice", "没有识别到文字，已取消本次语音");
+        return;
+      }
+      if (this.voiceAutoConfirm) {
+        this.voiceAutoConfirm = false;
+        this.pushEvent("voice", "已确认，自动发送");
+        this.sendVoiceText();
+      } else {
+        voiceTranscript.pending = true;
+        this.controller?.setVoicePending(true);
+        this.startVoicePendingTimer();
+        this.pushEvent("voice", `识别：${this.voiceAccum}（👍 发送 / 👎 丢弃）`);
       }
     })
       .then((unlisten) => {
@@ -636,6 +757,11 @@ class EngineRuntime {
     engineHandDiagnostics.indexPose = false;
     engineHandDiagnostics.thumbPalm = 0;
     engineHandDiagnostics.thumbInPalm = 0;
+    engineHandDiagnostics.thumbAcross = 0;
+    engineHandDiagnostics.thumbIpAngle = 0;
+    engineHandDiagnostics.thumbLength = 0;
+    engineHandDiagnostics.thumbAbove = 0;
+    engineHandDiagnostics.foldedCount = 0;
     engineHandDiagnostics.thumbUp = false;
     engineHandDiagnostics.thumbDown = false;
     engineHandDiagnostics.tipMouthRatio = Number.NaN;
@@ -650,12 +776,14 @@ class EngineRuntime {
       void voiceApi.voiceStreamCancel().catch(() => undefined);
     }
     this.voiceBusy = false;
+    this.voiceAwaiting = false;
     this.voiceAutoConfirm = false;
     this.voiceDiscard = false;
     this.voiceAccum = "";
     voiceTranscript.text = "";
     voiceTranscript.listening = false;
     voiceTranscript.pending = false;
+    this.emitHudInactive(true);
   }
 
   async restart(): Promise<void> {
@@ -765,10 +893,12 @@ class EngineRuntime {
         this.controller?.reset();
         engineStatus.gestureLabel = "已暂停识别（主界面开关）";
       }
+      this.emitHudInactive(false);
       return;
     }
     if (now < this.pauseActionsUntil) {
       engineStatus.gestureLabel = "截图浮层处理中…";
+      this.emitHudInactive(false);
       return;
     }
 
@@ -786,6 +916,9 @@ class EngineRuntime {
 
     // 手势测试诊断：把主手的判定中间值暴露给调试窗口，定位「识别不到 / 识别错」
     this.updateDiagnostics(features, anchor);
+
+    // 语音 HUD：把聆听 / 识别中 / 待确认 / 蓄力保持进度推给桌面右下角的悬浮窗
+    this.emitHud(now, settings);
 
     const primary = features[0] ?? null;
     const mode = engineStatus.gestureMode;
@@ -880,6 +1013,8 @@ class EngineRuntime {
       const text = voiceTranscript.text;
       voiceTranscript.pending = false;
       voiceTranscript.text = "";
+      this.voiceAwaiting = false;
+      this.controller?.setVoiceAwaiting(false);
       this.controller?.setVoicePending(false);
       this.pushEvent("voice", `语音待确认超时，未发送：${text}`);
     }, VOICE_PENDING_TIMEOUT_MS);
@@ -903,6 +1038,8 @@ class EngineRuntime {
     this.saveActionSnapshot("voice", "开始聆听");
     this.clearVoicePendingTimer();
     voiceTranscript.pending = false;
+    this.voiceAwaiting = false;
+    this.controller?.setVoiceAwaiting(false);
     this.controller?.setVoicePending(false);
     this.voiceBusy = true;
     this.voiceAutoConfirm = false;
@@ -915,6 +1052,10 @@ class EngineRuntime {
       .then(() => this.pushEvent("voice", "开始聆听（👍 发送 / 👎 取消 / 放下手结束）…"))
       .catch((error) => {
         this.voiceBusy = false;
+        this.voiceAwaiting = false;
+        this.controller?.setVoiceAwaiting(false);
+        this.controller?.setVoicePending(false);
+        voiceTranscript.pending = false;
         voiceTranscript.listening = false;
         this.pushEvent("error", `无法开始录音：${humanizeError(error)}`);
       });
@@ -928,9 +1069,17 @@ class EngineRuntime {
     }
     if (!voiceTranscript.listening) return;
     voiceTranscript.listening = false;
-    // 停止流式识别：Rust 会 flush 尾巴句（final=true）
+    // 手放下到识别结果回来之间：👍 / 👎 仍然可以确认 / 取消
+    this.voiceAwaiting = true;
+    this.controller?.setVoiceAwaiting(true);
+    // 停止流式识别：Rust 会 flush 尾巴句并补一个 final 结束事件（没识别到文字时直接取消）
     void voiceApi.voiceStreamStop().catch((error) => {
       this.voiceBusy = false;
+      this.voiceAwaiting = false;
+      this.controller?.setVoiceAwaiting(false);
+      this.controller?.setVoicePending(false);
+      voiceTranscript.pending = false;
+      voiceTranscript.listening = false;
       this.pushEvent("error", `结束识别失败：${humanizeError(error)}`);
     });
   }
@@ -945,6 +1094,8 @@ class EngineRuntime {
       this.sendVoiceText();
       return;
     }
+    // 已经点过 👍（识别中 / 等待尾巴句）：不要因为一直举着大拇指而重复确认
+    if (this.voiceAutoConfirm) return;
     this.voiceAutoConfirm = true;
     if (voiceTranscript.listening) {
       this.pushEvent("voice", "已确认：结束聆听，识别完成后自动发送");
@@ -962,6 +1113,8 @@ class EngineRuntime {
     }
     this.clearVoicePendingTimer();
     this.voiceAutoConfirm = false;
+    this.voiceAwaiting = false;
+    this.controller?.setVoiceAwaiting(false);
     const wasPending = voiceTranscript.pending;
     voiceTranscript.pending = false;
     this.controller?.setVoicePending(false);
@@ -971,6 +1124,8 @@ class EngineRuntime {
       this.pushEvent("voice", "已丢弃这段语音");
       return;
     }
+    // 已经取消过（还在等尾巴句 / 刚丢弃）：不要因为一直举着朝下拇指而重复取消
+    if (this.voiceDiscard) return;
     this.voiceDiscard = true;
     this.voiceBusy = false;
     voiceTranscript.text = "";
@@ -984,6 +1139,8 @@ class EngineRuntime {
     const text = voiceTranscript.text;
     this.clearVoicePendingTimer();
     voiceTranscript.pending = false;
+    this.voiceAwaiting = false;
+    this.controller?.setVoiceAwaiting(false);
     this.controller?.setVoicePending(false);
     if (!text) return;
     const store = useAppStore();
@@ -1135,6 +1292,11 @@ class EngineRuntime {
     engineHandDiagnostics.indexPose = primary?.indexPose ?? false;
     engineHandDiagnostics.thumbPalm = primary?.thumbPalm ?? 0;
     engineHandDiagnostics.thumbInPalm = primary?.thumbInPalm ?? 0;
+    engineHandDiagnostics.thumbAcross = primary?.thumbAcross ?? 0;
+    engineHandDiagnostics.thumbIpAngle = primary?.thumbIpAngle ?? 0;
+    engineHandDiagnostics.thumbLength = primary?.thumbLength ?? 0;
+    engineHandDiagnostics.thumbAbove = primary?.thumbAbove ?? 0;
+    engineHandDiagnostics.foldedCount = primary?.foldedCount ?? 0;
     engineHandDiagnostics.thumbUp = primary?.thumbUp ?? false;
     engineHandDiagnostics.thumbDown = primary?.thumbDown ?? false;
     engineHandDiagnostics.tipMouthRatio =

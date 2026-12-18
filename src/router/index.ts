@@ -10,6 +10,7 @@
  * | `/shot` | 截图浮层 `shot` | 冻结桌面、选区、标注、复制 / 保存 / 钉图 |
  * | `/pin` | 钉图窗 `pin-<id>` | 置顶小图 |
  * | `/frame` | 取景框 `shot-frame` | 透明全屏层，画取景框 |
+ * | `/hud` | 语音 HUD `hud` | 透明全屏层（鼠标穿透），桌面右下角画语音识别圆环 + 语音面板 |
  */
 import { createRouter, createWebHashHistory, type RouteRecordRaw } from "vue-router";
 
@@ -21,6 +22,7 @@ const routes: RouteRecordRaw[] = [
   { path: "/shot", name: "shot", component: () => import("@/pages/Shot/index.vue") },
   { path: "/pin", name: "pin", component: () => import("@/pages/Pin/index.vue") },
   { path: "/frame", name: "frame", component: () => import("@/pages/Frame/index.vue") },
+  { path: "/hud", name: "hud", component: () => import("@/pages/Hud/index.vue") },
   { path: "/blackout", name: "blackout", component: () => import("@/pages/Blackout/index.vue") },
   { path: "/:pathMatch(.*)*", redirect: "/main" },
 ];

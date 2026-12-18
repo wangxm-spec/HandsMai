@@ -118,16 +118,19 @@ body,
 }
 
 /*
- * 透明窗体：钉图（pin）与取景框（frame）的窗体是透明的（见 kernel/window.rs），
- * 页面根节点绝不能画底色，否则小图 / 取景框外面会多出一整块灰底。
+ * 透明窗体：钉图（pin）、取景框（frame）与手势 HUD（hud）的窗体是透明的（见 kernel/window.rs），
+ * 页面根节点绝不能画底色，否则小图 / 取景框 / HUD 外面会多出一整块灰底。
  * `data-window` 由 App.vue 按当前路由写到 `<html>` 上。
  */
 :root[data-window="pin"],
 :root[data-window="pin"] body,
 :root[data-window="frame"],
-:root[data-window="frame"] body {
+:root[data-window="frame"] body,
+:root[data-window="hud"],
+:root[data-window="hud"] body {
   background: transparent !important;
   background-image: none !important;
+  overflow: hidden;
 }
 
 body {

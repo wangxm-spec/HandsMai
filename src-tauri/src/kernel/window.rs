@@ -1,7 +1,7 @@
-//! **窗体管理**：主窗、配置窗、调试窗、截图浮层、钉图窗、取景框窗。
+//! **窗体管理**：主窗、配置窗、调试窗、截图浮层、钉图窗、取景框窗、手势 HUD 窗。
 //!
 //! 全部窗体共用一个 `index.html`，靠 hash 路由区分页面
-//! （`#/main`、`#/settings`、`#/debug`、`#/shot`、`#/pin`、`#/frame`）。
+//! （`#/main`、`#/settings`、`#/debug`、`#/shot`、`#/pin`、`#/frame`、`#/hud`）。
 //!
 //! | 窗体 | label | 形态 |
 //! | --- | --- | --- |
@@ -11,6 +11,7 @@
 //! | 截图浮层 | `shot` | 无边框、置顶、不进任务栏；物理像素铺满虚拟屏幕 |
 //! | 钉图窗 | `pin-<id>` | 透明、置顶、无边框、不进任务栏；物理像素贴在选区原位 |
 //! | 取景框 | `shot-frame` | 透明、置顶、鼠标穿透、不进任务栏；铺满虚拟屏幕 |
+//! | 语音 HUD | `hud` | 透明置顶鼠标穿透、不进任务栏的全屏叠层（右下角画语音识别圆环，默认隐藏，页面自己 show / hide） |
 //!
 //! ⚠️ 截图浮层 / 钉图 / 取景框的尺寸与位置一律走 `PhysicalSize` / `PhysicalPosition`：
 //! 抓屏拿到的是物理像素，字面数字就是图内像素，不能再被 DPI 缩放乘一遍。
@@ -30,6 +31,7 @@ pub const LABEL_SETTINGS: &str = "settings";
 pub const LABEL_DEBUG: &str = "debug";
 pub const LABEL_SHOT: &str = "shot";
 pub const LABEL_FRAME: &str = "shot-frame";
+pub const LABEL_HUD: &str = "hud";
 pub const LABEL_BLACKOUT: &str = "blackout";
 
 fn route_url(route: &str) -> WebviewUrl {
@@ -222,6 +224,46 @@ pub fn show_frame(app: &AppHandle) {
 
 pub fn hide_frame(app: &AppHandle) {
     if let Some(window) = app.get_webview_window(LABEL_FRAME) {
+        let _ = window.hide();
+    }
+}
+
+/* ═══════════════════════ 语音 HUD 悬浮层（桌面右下角） ═══════════════════════ */
+
+/// 保证 HUD 窗存在（初次创建时隐藏；显示 / 隐藏由 HUD 页面自己调 window.show / hide）
+///
+/// 和取景框一样是「透明 + 置顶 + 鼠标穿透 + 不进任务栏」的铺满虚拟屏幕窗体：
+/// 主窗的识别引擎通过 `hm://hud-state` 推语音状态，HUD 页面只负责画右下角语音识别圆环和语音面板。
+/// `.focusable(false)` 必须保留：没它的话 `show()` 会把前台焦点抢到 HUD 窗，
+/// 语音确认后自动输入的文字就打不进用户程序当前焦点了。
+pub fn ensure_hud(app: &AppHandle) -> AppResult<()> {
+    if app.get_webview_window(LABEL_HUD).is_some() {
+        return Ok(());
+    }
+    let bounds = capture::virtual_screen_bounds();
+    let window = WebviewWindowBuilder::new(app, LABEL_HUD, route_url("/hud"))
+        .title("HandsMai HUD")
+        .inner_size(800.0, 600.0)
+        .decorations(false)
+        .transparent(true)
+        .resizable(false)
+        .always_on_top(true)
+        .skip_taskbar(true)
+        .shadow(false)
+        .focused(false)
+        .focusable(false)
+        .visible(false)
+        .build()
+        .map_err(|err| AppError::other(format!("创建手势 HUD 窗失败：{}", err)))?;
+    place_physical(&window, bounds.x, bounds.y, bounds.w, bounds.h);
+    // 鼠标穿透：HUD 只是全息提示，不能挡住桌面操作
+    let _ = window.set_ignore_cursor_events(true);
+    Ok(())
+}
+
+/// 藏起 HUD（截屏前调用，别把 HUD 自己截进图里；下一次手势状态事件到达时页面会重新 show）
+pub fn hide_hud(app: &AppHandle) {
+    if let Some(window) = app.get_webview_window(LABEL_HUD) {
         let _ = window.hide();
     }
 }

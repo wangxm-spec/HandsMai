@@ -26,6 +26,7 @@ pub fn default_settings() -> Value {
             "debugOnStart": false,
             "alwaysOnTop": false,
             "launchMain": true,
+            "hud": true,
             "theme": "light"
         },
         "models": {
@@ -64,7 +65,7 @@ pub fn default_settings() -> Value {
                 "scrollGain": 1.0,
                 "cursorSmooth": 0.45,
                 "lostCooldownMs": 300,
-                "zoomCooldownMs": 650,
+                "zoomCooldownMs": 2000,
                 "voiceHoldMs": 220,
                 "frameHoldMs": 380,
                 "shhRatio": 0.62

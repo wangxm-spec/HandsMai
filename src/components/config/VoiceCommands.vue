@@ -2,8 +2,8 @@
 /**
  * **手势配置 → 语音指令**：说话内容命中关键词就执行对应动作。
  *
- * 路由规则（`engine/voiceRoute.ts`）：先匹配这里启用的指令（关键词包含即命中），
- * 没命中再把识别文本输入到当前焦点输入框，焦点不在输入框时兜底写剪贴板。
+ * 路由规则（`engine/voiceRoute.ts`）：**指令优先**——识别文本先匹配这里启用的指令（关键词包含即命中，
+ * 不论焦点在不在输入框都执行）；没命中再输入到当前焦点输入框；焦点不在输入框时兜底写剪贴板。
  * 语音激活本身（打电话手势 + 小指靠嘴）的灵敏度在「默认手势」里调。
  */
 import { ref } from "vue";
@@ -93,6 +93,7 @@ function toggle(command: VoiceCommand): void {
     <section class="set-group">
       <div class="set-group__head">
         <span class="set-group__title">语音输入行为</span>
+        <span class="set-group__note">命中指令 → 执行指令；否则输入到焦点 / 剪贴板</span>
       </div>
 
       <div class="set-sliders">
@@ -147,8 +148,8 @@ function toggle(command: VoiceCommand): void {
 
       <div class="set-row">
         <div class="set-row__label">
-          <div class="set-row__name">焦点在输入框时自动输入文字</div>
-          <div class="set-row__desc">未命中指令时输入到当前输入框</div>
+          <div class="set-row__name">非指令文字自动输入到焦点</div>
+          <div class="set-row__desc">识别结果没命中下方任何指令、且焦点在输入框时，自动把文字打进去</div>
         </div>
         <div class="set-row__control">
           <button
@@ -181,8 +182,8 @@ function toggle(command: VoiceCommand): void {
 
       <div class="set-row">
         <div class="set-row__label">
-          <div class="set-row__name">焦点不在输入框时写入剪贴板</div>
-          <div class="set-row__desc">无输入焦点时写入剪贴板</div>
+          <div class="set-row__name">没有输入焦点时写入剪贴板</div>
+          <div class="set-row__desc">没命中指令、也没有输入焦点时，把文字复制到剪贴板</div>
         </div>
         <div class="set-row__control">
           <button

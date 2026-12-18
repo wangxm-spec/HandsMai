@@ -45,6 +45,19 @@ async function toggleDebugOnStart(): Promise<void> {
   }
 }
 
+async function toggleHud(): Promise<void> {
+  if (!store.settings) return;
+  try {
+    const next = !(store.settings.system.hud !== false);
+    await store.mutate((draft) => {
+      draft.system.hud = next;
+    });
+    flash(next ? "已开启语音 HUD 悬浮窗" : "已关闭语音 HUD 悬浮窗");
+  } catch (error) {
+    flash(humanizeError(error));
+  }
+}
+
 async function setTheme(theme: "light" | "dark"): Promise<void> {
   if (!store.settings) return;
   try {
@@ -119,6 +132,25 @@ async function quitApp(): Promise<void> {
             :aria-checked="store.settings.system.debugOnStart"
             :class="{ 'is-on': store.settings.system.debugOnStart }"
             @click="toggleDebugOnStart"
+          />
+        </div>
+      </div>
+
+      <div class="set-row">
+        <div class="set-row__label">
+          <div class="set-row__name">语音 HUD 悬浮窗</div>
+          <div class="set-row__desc">
+            桌面右下角的语音输入悬浮层：语音识别圆环（蓄力 / 聆听 / 识别中 / 待确认）+ 波形 / 文字 / 👍👎 面板；只在语音输入时出现
+          </div>
+        </div>
+        <div class="set-row__control">
+          <button
+            class="hm-switch"
+            type="button"
+            role="switch"
+            :aria-checked="store.settings.system.hud !== false"
+            :class="{ 'is-on': store.settings.system.hud !== false }"
+            @click="toggleHud"
           />
         </div>
       </div>

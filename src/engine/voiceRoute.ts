@@ -1,11 +1,11 @@
 /**
- * 语音识别结果的路由：**先输入、再指令、最后剪贴板兜底**。
+ * 语音识别结果的路由：**先指令、再输入、最后剪贴板兜底**。
  *
  * | 顺序 | 条件 | 行为 |
  * | --- | --- | --- |
- * | 1 | 前台焦点在可输入的控件里（`autoType` 开着） | `enigo` 逐字符输入识别文字 |
- * | 2 | 焦点不在输入框，且命中「语音指令」里的任一关键词 | 执行该指令绑定的动作（打开程序 / 按键 / 宏 / 截图…） |
- * | 3 | 都没命中，且 `copyWhenNoFocus` 开着 | 把文字写进剪贴板，避免白说一遍 |
+ * | 1 | 命中「语音指令」里的任一关键词（不论焦点在哪） | 执行该指令绑定的动作（打开程序 / 按键 / 宏 / 截图…） |
+ * | 2 | 没命中指令，前台焦点在可输入的控件里（`autoType` 开着） | `enigo` 逐字符输入识别文字（可选取回车） |
+ * | 3 | 没命中指令、焦点不在输入框，且 `copyWhenNoFocus` 开着 | 把文字写进剪贴板，避免白说一遍 |
  * | 4 | 以上都不满足 | 只提示，不动作 |
  *
  * ⚠️ 焦点判断在 Rust 侧（`system::text_focus`）：前台是 HandsMai 自己时返回 `focused=false`，
@@ -60,27 +60,7 @@ export async function routeVoiceText(raw: string, settings: VoiceSettings): Prom
     return { kind: "empty", text: "", message: "没有识别到内容" };
   }
 
-  // ① 焦点在输入框 → 自动输入（用户明确要求：焦点在文本上就输入）
-  try {
-    const focus = await inputTextFocus();
-    if (focus.focused && settings.autoType) {
-      await inputText(text);
-      if (settings.enterAfterType) await inputKeys("Enter");
-      return {
-        kind: "typed",
-        text,
-        message: focus.title ? `已输入到「${focus.title}」` : "已输入文字",
-      };
-    }
-  } catch (error) {
-    return {
-      kind: "failed",
-      text,
-      message: `自动输入失败：${(error as Error).message ?? error}`,
-    };
-  }
-
-  // ② 焦点不在输入框 → 按语音指令（匹配关键词执行绑定动作）
+  // ① 命中语音指令 → 直接执行（不管当前焦点在不在输入框，指令优先）
   const command = matchVoiceCommand(text, settings.commands);
   if (command) {
     try {
@@ -101,7 +81,43 @@ export async function routeVoiceText(raw: string, settings: VoiceSettings): Prom
     }
   }
 
-  // ③ 兜底：写剪贴板
+  // ② 不是指令 → 有文本输入焦点就自动输入（用户明确要求：指令之外的识别文本输出到焦点）
+  let focus: Awaited<ReturnType<typeof inputTextFocus>>;
+  try {
+    focus = await inputTextFocus();
+  } catch (error) {
+    return {
+      kind: "failed",
+      text,
+      message: `获取输入焦点失败：${(error as Error).message ?? error}`,
+    };
+  }
+  if (focus.focused) {
+    if (!settings.autoType) {
+      return {
+        kind: "skipped",
+        text,
+        message: "焦点在输入框，但未开启「自动输入文字」",
+      };
+    }
+    try {
+      await inputText(text);
+      if (settings.enterAfterType) await inputKeys("Enter");
+      return {
+        kind: "typed",
+        text,
+        message: focus.title ? `已输入到「${focus.title}」` : "已输入文字",
+      };
+    } catch (error) {
+      return {
+        kind: "failed",
+        text,
+        message: `自动输入失败：${(error as Error).message ?? error}`,
+      };
+    }
+  }
+
+  // ③ 兜底：没有输入焦点时写剪贴板
   if (settings.copyWhenNoFocus) {
     try {
       await clipboardWrite(text);

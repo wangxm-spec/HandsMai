@@ -65,9 +65,9 @@ pub fn input_devices() -> Vec<String> {
 /// 给前端的「一句」部分识别结果（`hm://voice-partial`）
 #[derive(Debug, Clone, Serialize)]
 pub struct VoicePartial {
-    /// 这一句的文本
+    /// 这一句的文本（`is_final = true` 且 `text` 为空 = 整段结束但没识别到任何文字）
     pub text: String,
-    /// true = 整段结束（松开手 / 停止时补的尾巴句）；false = 说话中途的逐句
+    /// true = 整段结束；false = 说话中途的逐句。停止时总会发一个 `is_final = true` 的结束事件
     #[serde(rename = "final")]
     pub is_final: bool,
 }
@@ -230,10 +230,20 @@ fn run_stream_loop(
         }
         None => {
             if !pending.is_empty() {
-                emit_text(app, &asr, 16_000, &pending, true)?;
+                emit_text(app, &asr, 16_000, &pending, false)?;
             }
         }
     }
+    // 无论有没有识别到文字，都补一个 `final = true` 的结束事件：
+    // 前端靠它结束「识别中」并进入待确认；如果整段都没识别出文字，前端收到空的 final 会直接取消本次语音。
+    // （之前空文本 / VAD 路径都不发 final，导致界面永远停在「语音识别中…」，👍 / 👎 也没反应。）
+    let _ = app.emit(
+        VOICE_PARTIAL_EVENT,
+        VoicePartial {
+            text: String::new(),
+            is_final: true,
+        },
+    );
     Ok(())
 }
 

@@ -72,7 +72,7 @@ const GESTURE_TESTS: GestureTest[] = [
   { key: "drag", name: "拇指按住 + 移动 · 拖拽", prompt: "食指指向，拇指压掌按住不放，移动手超过一小段", modes: ["left-down"] },
   { key: "rightClick", name: "双指 + 拇指按 · 右键", prompt: "食指+中指伸直，拇指内扣压掌按一下", modes: ["right-down"] },
   { key: "scroll", name: "双指滑动 · 滚轮", prompt: "掌心朝镜头，食指与中指伸直，整体移动手掌", modes: ["scroll"] },
-  { key: "zoom", name: "攥拳 ↔ 张掌 · 缩放", prompt: "掌心朝镜头：先攥拳再张开手掌 = 放大 10%；张开手掌再攥拳 = 缩小 10%（冷却内回程不触发）", modes: ["zoom"] },
+  { key: "zoom", name: "攥拳 ↔ 张掌 · 缩放", prompt: "掌心朝镜头：攥拳再张掌 = 放大 10%，张掌再攥拳 = 缩小 10%；每次缩放后等待 2 秒再做下一个动作", modes: ["zoom"] },
   { key: "voice", name: "小指靠嘴 · 语音", prompt: "手背朝镜头，小指伸直靠嘴（保持一下开始聆听）", modes: ["voice"] },
   { key: "voiceOk", name: "👍 / 👎 · 语音确认 / 取消", prompt: "握拳竖大拇指：朝上发送、朝下丢弃（聆听 / 待确认都可用）", modes: ["voice-pending"] },
   { key: "shot", name: "反手双手食指 · 拍摄像头", prompt: "手背朝镜头双手各伸食指（拇指别伸出成 L），红框内预览；稳住锁定后拇指按下快门", modes: ["frame-arming", "frame-locked"] },
@@ -386,12 +386,17 @@ onBeforeUnmount(() => {
           <div class="tester-diag__row">
             <span class="diag-label">拇指按压</span>
             <span class="diag-value">距掌心 {{ engineHandDiagnostics.thumbPalm.toFixed(2) }} ·
-              入掌 {{ engineHandDiagnostics.thumbInPalm.toFixed(2) }}</span>
+              入掌 {{ engineHandDiagnostics.thumbInPalm.toFixed(2) }} ·
+              横跨 {{ engineHandDiagnostics.thumbAcross.toFixed(2) }} ·
+              指节 {{ engineHandDiagnostics.thumbIpAngle.toFixed(0) }}°</span>
           </div>
           <div class="tester-diag__row">
             <span class="diag-label">指向 / 张合</span>
             <span class="diag-value">指向 {{ engineHandDiagnostics.pointing ? "✓" : "✗" }} ·
-              张合 {{ engineHandDiagnostics.mouth.toFixed(2) }}<template v-if="engineHandDiagnostics.thumbUp"> · 👍</template><template v-if="engineHandDiagnostics.thumbDown"> · 👎</template></span>
+              张合 {{ engineHandDiagnostics.mouth.toFixed(2) }} ·
+              蜷指 {{ engineHandDiagnostics.foldedCount }}/4 ·
+              拇长 {{ engineHandDiagnostics.thumbLength.toFixed(2) }} ·
+              高出指根 {{ engineHandDiagnostics.thumbAbove.toFixed(2) }}<template v-if="engineHandDiagnostics.thumbUp"> · 👍</template><template v-if="engineHandDiagnostics.thumbDown"> · 👎</template></span>
           </div>
           <div class="tester-diag__row">
             <span class="diag-label">小指到嘴</span>

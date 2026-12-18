@@ -335,12 +335,13 @@ pub fn reveal_path(path: &str) -> AppResult<()> {
 
 /// 前台焦点是不是在文本输入控件里
 ///
-/// 判据（命中任一条即算「能打字」）：
-/// 1. 焦点控件类名是 Edit / RichEdit / Scintilla / 浏览器可编辑文档；
-/// 2. `GetGUIThreadInfo` 给出非空的 `hwndCaret`（有光标说明正在编辑）。
-///
-/// ⚠️ 前台是 HandsMai 自己的窗口时返回 `own_window = true`、`focused = false`：
-/// 语音转出来的字绝不能打进我们自己的设置页。
+/// 判据：
+/// - 前台是 HandsMai 自己的窗口（按 PID 判断，不看标题——VS Code / 资源管理器打开 HandsMai
+///   目录时标题也含 "HandsMai"）：`own_window = true`、`focused = false`，绝不往自己的窗口里打字；
+/// - 前台是桌面 / 任务栏等系统外壳（Progman / WorkerW / Shell_TrayWnd…）：`focused = false`；
+/// - 其它任何第三方前台窗口都算 `focused = true`：WPF / UWP / Electron / 游戏等拿不到
+///   `hwndCaret`、窗口类名也不是 Edit，靠类名 / caret 猜会把正常输入框误判成「没焦点」而退回剪贴板。
+///   `caret` / `class` 仍如实返回，方便调试排查。
 pub fn text_focus() -> TextFocus {
     #[cfg(windows)]
     {
@@ -366,12 +367,9 @@ pub fn text_focus() -> TextFocus {
             let title_len = GetWindowTextW(hwnd, &mut title_buf) as usize;
             let title = String::from_utf16_lossy(&title_buf[..title_len]);
 
-            let own_window = title.contains("HandsMai") || {
-                let mut pid = 0u32;
-                GetWindowThreadProcessId(hwnd, Some(&mut pid));
-                pid == std::process::id()
-            };
-            if own_window {
+            let mut pid = 0u32;
+            GetWindowThreadProcessId(hwnd, Some(&mut pid));
+            if pid == std::process::id() {
                 return TextFocus {
                     focused: false,
                     caret: false,
@@ -390,18 +388,17 @@ pub fn text_focus() -> TextFocus {
                 GetGUIThreadInfo(thread_id, &mut info).is_ok() && !info.hwndCaret.0.is_null();
 
             let class_lower = class.to_ascii_lowercase();
-            let class_editable = class_lower.contains("edit")
-                || class_lower.contains("richedit")
-                || class_lower.contains("scintilla")
-                || class_lower.contains("chrome_renderwidgethosthwnd")
-                || class_lower.contains("mozillawindowclass")
-                || class_lower == "ttkontrl"
-                || class_lower.contains("terminal");
-            // 浏览器 / Electron 页面里 GetGUIThreadInfo 的 hwndCaret 往往为空，
-            // 这时只能靠窗口类名兜底（浏览器里焦点可能在按钮上，允许误判——用户主动比了语音手势）
-            let focused = has_caret || class_editable;
+            let shell_class = matches!(
+                class_lower.as_str(),
+                "progman"
+                    | "workerw"
+                    | "shell_traywnd"
+                    | "shell_secondarytraywnd"
+                    | "notifyiconoverflowwindow"
+                    | "foregroundstaging"
+            );
             TextFocus {
-                focused,
+                focused: !shell_class,
                 caret: has_caret,
                 title,
                 class,

@@ -240,14 +240,16 @@ pub fn scroll(dx: i32, dy: i32) -> AppResult<()> {
 
 /// Ctrl + 滚轮（缩放）：按住 Control 滚轮再松开
 ///
-/// `dy` 正 = 向上滚（放大），负 = 向下滚（缩小），与 `scroll` 口径一致。
+/// `dy` 正 = 放大（滚轮向上），负 = 缩小（滚轮向下）。
+/// ⚠️ enigo 的 `scroll` 方向与我们相反（它正数 = 向下滚），所以这里取负号，
+/// 否则张掌 / 攥拳的放大缩小会反过来。
 pub fn scroll_zoom(dy: i32) -> AppResult<()> {
     if dy == 0 {
         return Ok(());
     }
     with_enigo(|enigo| {
         wrap(enigo.key(Key::Control, Direction::Press))?;
-        let scrolled = wrap(enigo.scroll(dy, Axis::Vertical));
+        let scrolled = wrap(enigo.scroll(-dy, Axis::Vertical));
         let released = wrap(enigo.key(Key::Control, Direction::Release));
         scrolled?;
         released?;

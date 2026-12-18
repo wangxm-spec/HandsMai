@@ -76,9 +76,23 @@ export interface HandFeatures {
   thumbPalm: number;
   /** 拇指尖落在掌心的深度：0 = 食指根-小指根连线（MCP 线），1 = 手腕；负 = 还停在手指一侧 */
   thumbInPalm: number;
-  /** 竖大拇指 👍：握拳（其余四指全蜷）+ 拇指伸直明显高于指根连线 */
+  /**
+   * 拇指尖沿指根连线（食指根 5 → 小指根 17）的横向位置：
+   * 0 = 食指根，1 = 小指根；负 = 还停在食指一侧（拇指没内扣，只是搭在掌边）。
+   * 内扣压掌时拇指尖跨过食指根线进入掌心 → 接近 0~0.6。
+   */
+  thumbAcross: number;
+  /** 拇指指节弯曲角（2-3-4，度）：内扣按压时明显变小，伸直时接近 180 */
+  thumbIpAngle: number;
+  /** 拇指 MCP → 指尖长度 / 手掌尺寸（伸直时大，蜷起时小） */
+  thumbLength: number;
+  /** 拇指尖高出指根连线（5-17 中点）的距离 / 手掌尺寸：正 = 在指根线以上，负 = 以下 */
+  thumbAbove: number;
+  /** 食指 / 中指 / 无名指 / 小指里蜷起的根数（0~4，竖大拇指 / 握拳判定用） */
+  foldedCount: number;
+  /** 竖大拇指 👍：四指至少三指蜷起 + 拇指伸直伸出明显高于指根连线、且远离其余指尖 */
   thumbUp: boolean;
-  /** 竖大拇指朝下 👎：握拳 + 拇指伸直明显低于指根连线 */
+  /** 竖大拇指朝下 👎：四指至少三指蜷起 + 拇指伸直伸出明显低于指根连线、且远离其余指尖 */
   thumbDown: boolean;
   /** 63 维姿态向量（平移到手腕 + 按手掌尺寸归一化），自定义手势匹配用 */
   vector: number[];
@@ -208,10 +222,89 @@ export function buildHandFeatures(hand: HandFrame, aspect: number): HandFeatures
   const thumbInPalm = (thumbDx * palmDx + thumbDy * palmDy) / palmLen2;
   const thumbPalm = dist2d(lm[4], center, aspect) / palm;
 
-  // 竖大拇指：握拳（其余四指全蜷）+ 拇指伸直；拇指尖明显在指根连线上方 / 下方
-  const fist = !index && !middle && !ring && !pinky;
-  const thumbUp = thumb && fist && mcpMid.y - lm[4].y > palm * 0.4;
-  const thumbDown = thumb && fist && lm[4].y - mcpMid.y > palm * 0.4;
+  // 拇指横向位置：沿食指根 → 小指根连线投影（0 = 食指根，1 = 小指根）。
+  // 「自然指人」时拇指常搭在食指外侧 / 掌边（负值），内扣压掌时指尖跨过食指根进入掌心（正值）。
+  const spanX = (lm[17].x - lm[5].x) * aspect;
+  const spanY = lm[17].y - lm[5].y;
+  const spanLen2 = Math.max(1e-8, spanX * spanX + spanY * spanY);
+  const thumbAcross =
+    (((lm[4].x - lm[5].x) * aspect) * spanX + (lm[4].y - lm[5].y) * spanY) / spanLen2;
+  const thumbIpAngle = angleAt(lm[2], lm[3], lm[4], aspect);
+  const thumbLength = dist2d(lm[2], lm[4], aspect) / palm;
+
+  // 竖大拇指 👍 / 👎：
+  // - 四指至少三指蜷起（允许小指 / 无名指有一根没被识别成蜷起，实际做 👍 时很常见）；
+  // - 拇指从 MCP 到指尖足够长、指节基本伸直（伸直时才够长）；
+  // - 拇指尖离蜷起的手指 / 掌心足够远（排除握拳时拇指压在指节上的情况）；
+  // - 拇指尖相对指根连线明显朝上 / 朝下，且拇指本身大致竖直（朝侧面伸不算）。
+  // 注：官方样本实测「拇指长度≈0.60、高出指根线≈0.89、到掌心≈1.07」，旧阈值 0.55/0.35/0.8
+  // 全都贴着样本值，真实手掌稍松 / 稍斜 / 稍远就掉到线下 → 已放宽并改用更有区分度的
+  // 「拇指尖到掌心距离 thumbPalm」「到蜷起指尖距离」（握拳时分别只有 0.65 / 0.26）。
+  const foldedCount = [index, middle, ring, pinky].filter((value) => !value).length;
+  const thumbFingerGap = Math.min(
+    dist2d(lm[4], lm[8], aspect),
+    dist2d(lm[4], lm[12], aspect),
+    dist2d(lm[4], lm[16], aspect),
+    dist2d(lm[4], lm[20], aspect),
+  );
+  const thumbOut =
+    foldedCount >= 3 &&
+    thumbLength > 0.42 &&
+    thumbIpAngle > 115 &&
+    thumbFingerGap > palm * 0.38 &&
+    thumbPalm > 0.72;
+  const thumbVertical =
+    Math.abs(lm[4].y - lm[2].y) >= Math.abs((lm[4].x - lm[2].x) * aspect) * 0.35;
+  const thumbAbove = (mcpMid.y - lm[4].y) / palm;
+  const imageUp = thumbOut && thumbVertical && thumbAbove > 0.25;
+  const imageDown = thumbOut && thumbVertical && thumbAbove < -0.25;
+
+  // 第二套判定：用 MediaPipe 的世界坐标（米制 3D，与画幅宽高比 / 手离镜头远近无关）再算一遍。
+  // 真实摄像头里归一化像素坐标会受手倾斜、透视影响，两套取「或」——任一套认出来都算，
+  // 世界坐标缺失（如离线测试帧）时自动只用图像坐标。
+  let worldUp = false;
+  let worldDown = false;
+  const world = hand.world && hand.world.length === 21 ? hand.world : null;
+  if (world) {
+    const wpalm = Math.max(0.02, dist3d(world[0], world[9], 1));
+    const wAngle = (a: number, b: number, c: number): number => {
+      const v1x = world[a].x - world[b].x;
+      const v1y = world[a].y - world[b].y;
+      const v1z = world[a].z - world[b].z;
+      const v2x = world[c].x - world[b].x;
+      const v2y = world[c].y - world[b].y;
+      const v2z = world[c].z - world[b].z;
+      const len = Math.hypot(v1x, v1y, v1z) * Math.hypot(v2x, v2y, v2z);
+      if (len < 1e-8) return 0;
+      const cos = Math.min(1, Math.max(-1, (v1x * v2x + v1y * v2y + v1z * v2z) / len));
+      return (Math.acos(cos) * 180) / Math.PI;
+    };
+    const wCenter = {
+      x: (world[0].x + world[5].x + world[9].x + world[13].x + world[17].x) / 5,
+      y: (world[0].y + world[5].y + world[9].y + world[13].y + world[17].y) / 5,
+      z: (world[0].z + world[5].z + world[9].z + world[13].z + world[17].z) / 5,
+    };
+    const wGap =
+      Math.min(
+        dist3d(world[4], world[8], 1),
+        dist3d(world[4], world[12], 1),
+        dist3d(world[4], world[16], 1),
+        dist3d(world[4], world[20], 1),
+      ) / wpalm;
+    const wOut =
+      foldedCount >= 3 &&
+      dist3d(world[2], world[4], 1) / wpalm > 0.45 &&
+      wAngle(2, 3, 4) > 115 &&
+      wGap > 0.45 &&
+      dist3d(world[4], wCenter, 1) / wpalm > 0.85;
+    const wVertical =
+      Math.abs(world[4].y - world[2].y) >= Math.abs(world[4].x - world[2].x) * 0.35;
+    const wAbove = ((world[5].y + world[17].y) / 2 - world[4].y) / wpalm;
+    worldUp = wOut && wVertical && wAbove > 0.3;
+    worldDown = wOut && wVertical && wAbove < -0.3;
+  }
+  const thumbUp = imageUp || worldUp;
+  const thumbDown = imageDown || worldDown;
 
   return {
     handedness: hand.handedness,
@@ -236,6 +329,11 @@ export function buildHandFeatures(hand: HandFrame, aspect: number): HandFeatures
     indexPose,
     thumbPalm,
     thumbInPalm,
+    thumbAcross,
+    thumbIpAngle,
+    thumbLength,
+    thumbAbove,
+    foldedCount,
     thumbUp,
     thumbDown,
     vector: buildPoseVector(lm, aspect, palm, wrist),

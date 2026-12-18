@@ -118,8 +118,9 @@ pub fn meta_of(
 /// `None` = 整屏，等用户在浮层里自己拉框。
 pub fn trigger(app: &AppHandle, crop: Option<ScreenRect>) -> AppResult<ShotMeta> {
     let state = state_of(app)?;
-    // 取景框还挂着的话先藏起来，别把它自己截进图里
+    // 取景框 / 语音 HUD 还挂着的话先藏起来，别把它们自己截进图里
     crate::kernel::window::hide_frame(app);
+    crate::kernel::window::hide_hud(app);
     let screen = capture::grab_virtual_screen().map_err(AppError::other)?;
     let png = codec::encode_png_rgba(&screen.rgba, screen.width, screen.height)?;
     let id = state.shots.new_id();
@@ -158,6 +159,8 @@ pub fn trigger(app: &AppHandle, crop: Option<ScreenRect>) -> AppResult<ShotMeta>
 
     // 浮层是真桌面截图铺满，先把它摆到虚拟屏幕范围再加载页面
     crate::kernel::window::open_shot_overlay(app, &image.id)?;
+    // 通知主窗识别引擎：截图浮层已打开，先别把语音 HUD 推回来（别盖住浮层工具栏）
+    let _ = app.emit("hm://shot-overlay", true);
     Ok(meta_of(app, &state, &image, precrop))
 }
 
@@ -194,6 +197,7 @@ pub fn open_history(app: &AppHandle, id: &str) -> AppResult<ShotMeta> {
         .set_last_capture((bounds.x, bounds.y, bounds.w, bounds.h));
     *state.precrop.lock().unwrap_or_else(|err| err.into_inner()) = None;
     crate::kernel::window::open_shot_overlay(app, &image.id)?;
+    let _ = app.emit("hm://shot-overlay", true);
     Ok(meta_of(app, &state, &image, None))
 }
 
@@ -227,6 +231,8 @@ pub fn commit(app: &AppHandle, id: &str) -> AppResult<()> {
 /// 关闭浮层
 pub fn close_overlay(app: &AppHandle) -> AppResult<()> {
     crate::kernel::window::close_label(app, "shot");
+    // 浮层关闭：语音 HUD 可以恢复（下一次语音状态事件到达时页面会重新显示）
+    let _ = app.emit("hm://shot-overlay", false);
     Ok(())
 }
 

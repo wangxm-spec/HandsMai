@@ -235,6 +235,16 @@ pub fn run() {
                 }
             });
 
+            // 语音 HUD 窗隐藏预建：同样是透明鼠标穿透全屏窗，第一次有语音输入时
+            // 才建会闪一下；错开取景框的创建时间，等主事件循环稳了再建。
+            let hud_handle = handle.clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(std::time::Duration::from_millis(700));
+                if let Err(err) = kernel::window::ensure_hud(&hud_handle) {
+                    crate::log_line!("[app] 预创建语音 HUD 失败：{}", err);
+                }
+            });
+
             let settings = state.config.snapshot();
             if is_configured(&settings) {
                 let _ = kernel::window::open_main(&handle);
