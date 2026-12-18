@@ -294,7 +294,17 @@ fn key_name_to_enigo(name: &str) -> Option<Key> {
         "Tab" => Key::Tab,
         "Space" => Key::Space,
         "Delete" => Key::Delete,
-        "Insert" => Key::Insert,
+        "Insert" => {
+            // enigo 在 macOS 上不提供 Key::Insert；Mac 键盘 Insert 位置就是 Help（fn 键区）
+            #[cfg(target_os = "macos")]
+            {
+                Key::Help
+            }
+            #[cfg(not(target_os = "macos"))]
+            {
+                Key::Insert
+            }
+        }
         "Home" => Key::Home,
         "End" => Key::End,
         "PageUp" => Key::PageUp,

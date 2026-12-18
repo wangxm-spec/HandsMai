@@ -39,9 +39,7 @@ jobs:
 
       - run: pnpm install --frozen-lockfile
 
-      - run: node scripts/set-version.mjs "$VERSION"
-        env:
-          VERSION: ${{ inputs.version }}
+      - run: node scripts/set-version.mjs "${{ inputs.version }}"
 
       # beforeBuildCommand 会自动跑 bundle:prepare（下载 sherpa-onnx 的 Windows DLL）
       - run: pnpm run pack
@@ -93,9 +91,7 @@ jobs:
 
       - run: pnpm install --frozen-lockfile
 
-      - run: node scripts/set-version.mjs "$VERSION"
-        env:
-          VERSION: ${{ inputs.version }}
+      - run: node scripts/set-version.mjs "${{ inputs.version }}"
 
       # 先把 dylib 摆到 src-tauri/engine-macos（tauri.macos.conf.json 的 frameworks 指向这里）
       - run: pnpm run bundle:prepare

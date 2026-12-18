@@ -275,7 +275,17 @@ pub fn parse_key(name: &str) -> AppResult<Key> {
         "space" => Key::Space,
         "backspace" | "bksp" => Key::Backspace,
         "delete" | "del" => Key::Delete,
-        "insert" | "ins" => Key::Insert,
+        "insert" | "ins" => {
+            // enigo 在 macOS 上不提供 Key::Insert；Mac 键盘 Insert 位置就是 Help（fn 键区）
+            #[cfg(target_os = "macos")]
+            {
+                Key::Help
+            }
+            #[cfg(not(target_os = "macos"))]
+            {
+                Key::Insert
+            }
+        }
         "up" | "uparrow" => Key::UpArrow,
         "down" | "downarrow" => Key::DownArrow,
         "left" | "leftarrow" => Key::LeftArrow,
